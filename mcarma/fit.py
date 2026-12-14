@@ -1,8 +1,7 @@
 """
 Maximum-likelihood fitting for multiband continuous-time ARMA models.
 
-See docs/METHODS.Rmd sec 6-7 for the penalty terms and the penalized-Hessian
-standard errors. Those terms are scientifically motivated regularizers on a
+The penalty terms are scientifically motivated regularizers on a
 penalized maximum-likelihood objective. They are not a Bayesian prior and
 nothing here reports a posterior.
 

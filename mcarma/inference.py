@@ -1,36 +1,38 @@
-"""Canonical standard-error machinery shared by every driver.
+"""Standard errors from the curvature of the fitted objective.
 
-Standard errors here come from the curvature of the PENALIZED log-likelihood at
-its maximum. The penalties are regularizers, not a prior, and the inverse
-Hessian is a sandwich-free frequentist covariance, not a posterior. Names in
-this module that read "MAP" are historical; they mark the penalized optimum.
+`standard_errors` is the one entry point. By default it polishes the estimate
+to a stationary point of the ordinary likelihood and inverts the Hessian there
+(the inverse observed information). Pass ``prior_kwargs`` to differentiate a
+penalized objective instead, e.g. for a single-stage `mcarma.fit_penalized`
+fit; the penalties are regularizers, not a prior, and the result is not a
+posterior covariance.
 
-Historically the sim study (fits/21sim/sim_study.py) carried its own copies of the
-SE code -- FD Hessian, the re-polish, the analytic JAX-HVP path -- while the real-data
-Stage-5 estimator (fits/process_quasars/penalized_hessian.py) and the LSST driver
-(fits/21sim/fit_lsst_downsample.py) each reported SEs a slightly different way. The most
-common mistake this project makes is reporting the WRONG SE: the BFGS ``hess_inv`` is a
-descent preconditioner at the optimizer's stopping point, not the curvature at a
-stationary optimum, so it under-covers. This module is the single home for the SE estimators
-and a ``standard_errors`` dispatcher so no driver silently falls back to the raw
-``hess_inv``.
+The BFGS ``hess_inv`` an optimizer returns is a descent preconditioner at its
+stopping point, not the curvature at an optimum, and it makes standard errors
+too small. It is available as ``source="hess_inv"`` for comparison only.
 
-The estimator bodies (``approx_hessian``, ``mle_cov``, ``polished_cov``, ``_jax_se_objs``,
-the ``extract_*`` reporters) are relocated verbatim from sim_study.py, so results are
-byte-identical to the pre-refactor sim study. ``standard_errors`` reproduces sim_study's
-``--se-source`` branch exactly, and adds ``source="auto"`` = the analytic repolish +
-JAX-HVP Hessian path (the trustworthy SE), so callers can opt every path onto it.
-
-The real-data path (penalized_hessian.py) already routes its Hessian through the same
-``jax_loglik.make_scipy_hessian_hvp`` backend but keeps an FD repolish by design; it is
-left untouched here to preserve the published real-data SEs. Converging it onto this
-module's polish is a deliberate, separately-validated change, not a side effect."""
+Changed in 0.3.0: ``prior_kwargs=None`` means the ordinary likelihood. Before,
+it meant ``neg_loglik``'s default objective, which includes the legacy band
+hinge; pass ``{}`` for that. ``slopes`` is now accepted throughout.
+"""
 import warnings
 
 import numpy as np
 
 from mcarma.fit import neg_loglik
 from mcarma.reporting import chol_jacobian, chol_theta_to_sigma
+from mcarma.stage2 import PLAIN_PK
+
+
+def _resolve_prior(prior_kwargs):
+    """The penalty keywords an SE call differentiates.
+
+    ``None`` means the ordinary likelihood (``PLAIN_PK``), which is the
+    objective `mcarma.fit` reports at. Before 0.3.0, ``None`` meant
+    ``neg_loglik``'s own defaults, i.e. the legacy band hinge; pass ``{}`` to
+    get that objective now.
+    """
+    return dict(PLAIN_PK) if prior_kwargs is None else dict(prior_kwargs)
 
 
 # ===========================================================================
@@ -61,17 +63,22 @@ def approx_hessian(func, x0, args=(), epsilon=None):
     return 0.5 * (H + H.T)
 
 
-def mle_cov(theta_fit, data, p, q, prior_kwargs=None, use_jax=False):
-    """Invert the numerical Hessian of the *penalized* neg_loglik at theta_fit.
+def mle_cov(theta_fit, data, p, q, prior_kwargs=None, use_jax=False,
+            slopes=None):
+    """Invert a finite-difference Hessian of the objective at ``theta_fit``.
 
-    The Hessian must be of the SAME objective the fit optimized, so the prior
-    kwargs are forwarded (previously they were dropped, giving a prior-blind
-    Hessian inconsistent with the penalized fit). pinv fallback when non-PD.
+    The Hessian must be of the same objective the fit optimized. With
+    ``prior_kwargs=None`` that is the ordinary likelihood, the objective
+    `mcarma.fit` reports at; pass the fit's penalty keywords for a
+    single-stage penalized fit. ``slopes`` are the fit's per-band trends, if
+    it had any. Falls back to ``pinv`` when the Hessian is not positive
+    definite.
 
-    ``use_jax`` is accepted for call-site symmetry but the Hessian stays FD: the
-    jax jacfwd-jacrev Hessian OOMs at study scale (see polished_cov)."""
-    pk = prior_kwargs or {}
-    pen = lambda th: neg_loglik(th, data, p, q, **pk)
+    Returns ``(cov, pd)``. ``use_jax`` is accepted for call-site symmetry, but
+    the Hessian here is always finite differences (see `polished_cov` for the
+    JAX path)."""
+    pk = _resolve_prior(prior_kwargs)
+    pen = lambda th: neg_loglik(th, data, p, q, slopes=slopes, **pk)
     H = approx_hessian(pen, theta_fit)
     evals = np.linalg.eigvalsh(H)
     if np.any(evals <= 0):
@@ -92,7 +99,7 @@ def _fd_grad_norm(fn, x, eps=1e-5):
     return float(np.linalg.norm(g))
 
 
-def _jax_se_objs(data, p, q, pk):
+def _jax_se_objs(data, p, q, pk, slopes=None):
     """(value_and_grad, hessian) JAX callables for the SE path, or (None, None).
 
     Only when jax_loglik can represent the (p,q)+prior config (p in 1,2; q in
@@ -119,15 +126,21 @@ def _jax_se_objs(data, p, q, pk):
     try:
         # Memory-safe HVP-loop analytic Hessian (not the vectorized jacfwd-jacrev,
         # which OOMs materializing all n_theta tangents through the Kalman scan).
-        return (jax_loglik.make_scipy_objective(data, p, q, **pj),
-                jax_loglik.make_scipy_hessian_hvp(data, p, q, **pj))
+        return (jax_loglik.make_scipy_objective(data, p, q, slopes=slopes, **pj),
+                jax_loglik.make_scipy_hessian_hvp(data, p, q, slopes=slopes, **pj))
     except Exception:
         return None, None
 
 
 def polished_cov(theta_fit, data, p, q, prior_kwargs=None,
-                 gtol=1e-2, max_rounds=8, hess_method="rich", use_jax=False):
-    """Trustworthy SE source for the recovery table (the §3.2 coverage fix).
+                 gtol=1e-2, max_rounds=8, hess_method="rich", use_jax=False,
+                 slopes=None):
+    """Polish ``theta_fit`` to a stationary point, then invert the Hessian there.
+
+    With ``prior_kwargs=None`` the objective is the ordinary likelihood, the
+    one `mcarma.fit` reports at; pass the fit's penalty keywords for a
+    single-stage penalized fit. ``slopes`` are the fit's per-band trends, if
+    it had any.
 
     The fit's BFGS ``hess_inv`` is a descent preconditioner evaluated at the
     optimizer's stopping point, NOT the curvature at a stationary optimum -- it
@@ -164,10 +177,11 @@ def polished_cov(theta_fit, data, p, q, prior_kwargs=None,
     when ``pd`` is False, so the returned SEs are still usable, and the SEs of
     on-wall coordinates are the ones to distrust."""
     import scipy.optimize as so
-    pk = prior_kwargs or {}
-    pen = lambda th: float(neg_loglik(th, data, p, q, **pk))
+    pk = _resolve_prior(prior_kwargs)
+    pen = lambda th: float(neg_loglik(th, data, p, q, slopes=slopes, **pk))
 
-    jax_vg, jax_hess = (_jax_se_objs(data, p, q, pk) if use_jax else (None, None))
+    jax_vg, jax_hess = (_jax_se_objs(data, p, q, pk, slopes=slopes)
+                        if use_jax else (None, None))
 
     if jax_vg is not None:
         # JAX path: re-polish with the analytic value+grad (jac=True), and take
@@ -314,14 +328,21 @@ def extract_rho12(theta, cov, p, q, d, diag_load_lambda=0.0):
 # The one shared SE call
 # ===========================================================================
 def standard_errors(theta, data, p, q, *, result=None, prior_kwargs=None,
-                    source="auto", use_jax=False, hess_method="rich"):
+                    source="auto", use_jax=False, hess_method="rich",
+                    slopes=None):
     """Single entry point for the parameter covariance / SEs of a fit.
 
-    Reproduces sim_study's ``--se-source`` branch exactly and adds ``"auto"``:
+    ``prior_kwargs=None`` (the default) differentiates the ordinary
+    likelihood, which is right for `mcarma.fit`. For a single-stage
+    `mcarma.fit_penalized` fit, pass the same penalty keywords the fit used
+    (``{}`` for its defaults). ``slopes`` are the fit's per-band trends, if it
+    had any; they are not read from ``result``.
+
+    The ``source`` values:
 
       * ``"auto"``  -> repolish + (JAX-HVP if ``use_jax`` and supported, else FD)
                        Hessian. The trustworthy SE; nothing silently uses hess_inv.
-      * ``"polish"`` -> same as "auto" (kept for the explicit --se-source value).
+      * ``"polish"`` -> same as "auto".
       * ``"hess_inv"`` -> the fit's BFGS inverse Hessian (``result["hess_inv"]``),
                        symmetrized; falls through to "exact" if it is unavailable.
       * ``"exact"`` -> FD Hessian of the penalized objective at ``theta`` (mle_cov).
@@ -331,6 +352,7 @@ def standard_errors(theta, data, p, q, *, result=None, prior_kwargs=None,
     and the input ``theta`` otherwise. ``grad_norm_map`` is None off the polish
     path; the ``_map`` in that key name is historical."""
     pk = prior_kwargs
+    extra = {} if slopes is None else {"slopes": slopes}
     theta_se = np.asarray(theta)
     cov, pd, gn, se_backend = None, False, None, None
     src = "polish" if source == "auto" else source
@@ -338,7 +360,8 @@ def standard_errors(theta, data, p, q, *, result=None, prior_kwargs=None,
         warnings.simplefilter("ignore")
         if src == "polish":
             theta_se, cov, pd, gn, se_backend = polished_cov(
-                theta, data, p, q, pk, use_jax=use_jax, hess_method=hess_method)
+                theta, data, p, q, pk, use_jax=use_jax, hess_method=hess_method,
+                **extra)
         elif src == "hess_inv":
             hi = (result or {}).get("hess_inv")
             if hi is not None:
@@ -347,7 +370,7 @@ def standard_errors(theta, data, p, q, *, result=None, prior_kwargs=None,
                 pd = bool(np.all(np.linalg.eigvalsh(cov) > 0))
                 se_backend = "bfgs_hess_inv"
         if cov is None:    # "exact", or hess_inv unavailable (e.g. L-BFGS-B)
-            cov, pd = mle_cov(theta_se, data, p, q, pk, use_jax=use_jax)
+            cov, pd = mle_cov(theta_se, data, p, q, pk, use_jax=use_jax, **extra)
             se_backend = "fd_approx_mle_cov"
     return dict(theta_se=np.asarray(theta_se), cov=cov, pd=bool(pd),
                 se_backend=se_backend, grad_norm_map=gn)

@@ -3,8 +3,6 @@ model_utils.py
 ==============
 Model fitting helpers: warm‑start construction, AICc, Hessian analysis,
 innovation computation, diagnostic plots.
-
-See docs/METHODS.Rmd sec 10-11 (AICc, per-band warm start).
 """
 
 import logging

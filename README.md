@@ -17,6 +17,9 @@ state-space computation.
 pip install mcarma
 ```
 
+Documentation, with a getting-started guide, a user guide, an FAQ and the full
+API reference: <https://mcarma.readthedocs.io/>
+
 ## Fit one multi-band object
 
 ```python

@@ -17,8 +17,6 @@ quadratic factors so that constrained optimization becomes unconstrained
 optimization over positive factor coefficients (stored in log space upstream).
 An MA linear factor b defines the non-monic 1 + b*s with its zero at -1/b.
 
-See docs/METHODS.Rmd sec 2 for the parameterization and conventions.
-
 Parameter Representations
 -------------------------
 MCARMA models have three types of parameters, each transformed differently:

@@ -3,7 +3,7 @@ mcarma/smoother.py
 ==================
 Rauch-Tung-Striebel (RTS) smoother for MCARMA state-space models.
 
-See docs/METHODS.Rmd sec 4 (filter) - the smoother back-passes the same recursion.
+The smoother runs backward over the same recursion as the Kalman filter.
 
 Provides full-data smoothing (not just one-step-ahead prediction) for:
   - Smoothed residuals at observation times (model diagnostics)

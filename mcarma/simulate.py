@@ -3,8 +3,8 @@ mcarma/simulate.py
 ==================
 Exact discrete-time simulation and power spectral density computation for MCARMA processes.
 
-See docs/METHODS.Rmd sec 5 (shares unpack_params_jones / build_state_space / statespace
-with the likelihood, so simulate and fit are convention-consistent by construction).
+It shares unpack_params_jones / build_state_space / statespace with the
+likelihood, so simulate and fit use the same conventions by construction.
 
 Returns
 -------

@@ -3,8 +3,6 @@ mcarma/kalman.py
 ================
 Kalman filter for MCARMA state-space models with irregular observations.
 
-See docs/METHODS.Rmd sec 4 (prediction-error log-likelihood).
-
 Provides efficient log-likelihood computation via prediction error decomposition:
   1. loglik() - Main log-likelihood function with performance optimizations
   2. predict() - Standalone Kalman prediction step

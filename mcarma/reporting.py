@@ -8,6 +8,8 @@ carry standard errors across with it:
 
   * `chol_theta_to_sigma`  -- packed theta block   -> (L, Sigma)
   * `sigma_to_var_corr`    -- Sigma                -> (variances, correlations)
+  * `coherence`            -- Sigma                -> squared coherence per band pair
+  * `timescales`           -- theta                -> AR roots, MA zeros, timescales
   * `chol_jacobian`        -- d Sigma / d theta, for the delta method
   * `propagate_sigma_se`   -- cov(theta) block     -> SEs on Sigma entries
 
@@ -34,11 +36,100 @@ def chol_theta_to_sigma(theta_chol, d):
 
 
 def sigma_to_var_corr(Sigma):
-    """Decompose Sigma into variances and correlation matrix."""
+    """Split a driving covariance into variances and correlations.
+
+    Parameters
+    ----------
+    Sigma : ndarray, shape (d, d)
+        Covariance of the Wiener drivers, e.g. ``fit(...)["Sigma"]``.
+
+    Returns
+    -------
+    var : ndarray, shape (d,)
+        Driving variance of each band, the diagonal of ``Sigma``.
+    corr : ndarray, shape (d, d)
+        Driving correlations ``rho_jl = Sigma_jl / sqrt(Sigma_jj Sigma_ll)``.
+    """
     var  = np.diag(Sigma)
     std  = np.sqrt(var)
     corr = Sigma / np.outer(std, std)
     return var, corr
+
+
+def coherence(Sigma):
+    """Squared coherence between every pair of bands.
+
+    The AR and MA coefficient matrices are diagonal, so band ``j``'s transfer
+    function ``h_j(omega)`` multiplies the cross-spectrum as
+    ``P_jl(omega) = h_j(omega) conj(h_l(omega)) Sigma_jl``. The squared
+    coherence ``|P_jl|^2 / (P_jj P_ll)`` therefore does not depend on
+    frequency and equals the squared driving correlation ``rho_jl^2``.
+
+    Parameters
+    ----------
+    Sigma : ndarray, shape (d, d)
+        Covariance of the Wiener drivers.
+
+    Returns
+    -------
+    ndarray, shape (d, d)
+        ``gamma^2_jl``, with ones on the diagonal.
+    """
+    return sigma_to_var_corr(np.asarray(Sigma, float))[1] ** 2
+
+
+def timescales(theta, d, p, q):
+    """AR roots, MA zeros and their timescales for each band.
+
+    Band ``b``'s AR polynomial is ``a_b(s) = s^p + ... `` and its MA
+    polynomial is ``b_b(s) = 1 + m_1 s + ... + m_q s^q``. A root ``r`` of
+    either has decay timescale ``1/|Re r|`` in the time unit of the data
+    (days for the light curves in the papers); a complex AR pair also has
+    an oscillation period ``2 pi / |Im r|``. For MCARMA(p, 1) the MA zero is
+    at ``-1/m_1``, so its timescale is ``m_1`` itself.
+
+    Parameters
+    ----------
+    theta : ndarray
+        A fitted parameter vector, ``fit(...)["theta"]``. Any trailing
+        ``mu`` block is ignored.
+    d, p, q : int
+        Number of bands and the model order.
+
+    Returns
+    -------
+    dict
+        ``ar_roots`` (d, p) complex, sorted slow first; ``tau_ar`` (d, p),
+        ``1/|Re|`` of each AR root, so ``tau_ar[:, 0]`` is each band's slow
+        timescale; ``period_ar`` (d, p), ``2 pi/|Im|`` (inf for a real root);
+        ``ma_roots`` (d, q) complex and ``tau_ma`` (d, q), the same for the MA
+        zeros (empty when ``q == 0``).
+    """
+    from .optimizer_utils import unpack_params_jones
+    from .parameters import expand_jones_to_coeffs
+
+    n_carma = d * p + d * q + d * (d + 1) // 2
+    ar, ma, _ = unpack_params_jones(np.asarray(theta, float)[:n_carma], d, p, q)
+    ar_roots = np.zeros((d, p), complex)
+    ma_roots = np.zeros((d, q), complex)
+    for b in range(d):
+        r = np.roots(expand_jones_to_coeffs(ar[b], p)).astype(complex)
+        ar_roots[b] = r[np.argsort(np.abs(r.real), kind="stable")]
+        if q:
+            # expand_jones_to_coeffs returns [1, c_{q-1}, ..., c_0]; the MA
+            # polynomial is 1 + c_0 s + ... , so highest power first it is
+            # [c_{q-1}, ..., c_0, 1] (see build_state_space).
+            c = expand_jones_to_coeffs(ma[b], q)
+            z = np.roots(np.append(c[1:], 1.0)).astype(complex)
+            ma_roots[b] = z[np.argsort(np.abs(z.real), kind="stable")]
+    with np.errstate(divide="ignore"):
+        return {
+            "ar_roots": ar_roots,
+            "tau_ar": 1.0 / np.abs(ar_roots.real),
+            "period_ar": 2 * np.pi / np.abs(ar_roots.imag),
+            "ma_roots": ma_roots,
+            "tau_ma": 1.0 / np.abs(ma_roots.real),
+        }
 
 
 def chol_jacobian(theta_chol, d):

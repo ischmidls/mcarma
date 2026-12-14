@@ -1,8 +1,6 @@
 """
 Utilities for MCARMA parameter transformations and state-space construction.
 
-See docs/METHODS.Rmd sec 1-2 (state-space F/G/H, Jones parameterization).
-
 This module implements:
 
 - packing/unpacking of unconstrained optimization vectors,

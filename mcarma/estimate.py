@@ -52,8 +52,43 @@ def stage1_priors(y, band, d):
     return kw
 
 
+def band_scale_jacobian(scale, d, p, q):
+    """Diagonal of d(theta_original)/d(theta_scaled) for per-band scales.
+
+    Dividing band b by ``scale[b]`` leaves the AR and MA entries of ``theta``
+    alone. In the Cholesky block, row i's off-diagonal entries scale by
+    ``scale[i]`` and the stored log L_ii^2 shifts by ``2 log scale[i]`` (slope
+    1); the means scale by ``scale[b]``. Returns the vector J with
+    ``cov_original = J[:, None] * cov_scaled * J[None, :]``.
+    """
+    s = np.asarray(scale, float)
+    rows, cols = np.tril_indices(d)
+    chol = np.where(rows == cols, 1.0, s[rows])
+    return np.concatenate([np.ones(d * p + d * q), chol, s])
+
+
+def unscale_theta(theta, scale, d, p, q):
+    """Map a ``theta`` fitted to ``y / scale[band]`` back to the units of ``y``.
+
+    ``Sigma -> S Sigma S`` and ``mu -> S mu`` with ``S = diag(scale)``; AR and
+    MA entries are unchanged (see `mcarma.photometry.normalize_bands` for why).
+    """
+    th = np.array(theta, float)
+    s = np.asarray(scale, float)
+    off = d * p + d * q
+    rows, cols = np.tril_indices(d)
+    for k, (i, j) in enumerate(zip(rows, cols)):
+        if i == j:
+            th[off + k] += 2.0 * np.log(s[i])
+        else:
+            th[off + k] *= s[i]
+    th[-d:] *= s
+    return th
+
+
 def fit(data, p, q=0, *, seed=0, n_restarts=6, n_restarts_perband=4,
-        use_jax_grad=True, maxiter=1000, warm=True, slopes=None):
+        use_jax_grad=True, maxiter=1000, warm=True, slopes=None,
+        standardize=False):
     """Fit MCARMA(p, q) with the two-stage estimator the papers report.
 
     Parameters
@@ -74,6 +109,13 @@ def fit(data, p, q=0, *, seed=0, n_restarts=6, n_restarts_perband=4,
         Start stage 1 from independent per-band fits.
     slopes : ndarray (d,) or None
         Known per-band linear trends, modeled inside the likelihood.
+    standardize : bool
+        Fit each centered band divided by its standard deviation, then map the
+        estimate back (`unscale_theta`). Stage 2 is the ordinary likelihood,
+        which only shifts by a constant under this rescaling, so its optimum
+        is the same in either unit; stage 1's diagonal loading is not, and
+        standardizing keeps the optimizer's conditioning the same whether the
+        data are magnitudes or fluxes. Off by default, as in the papers.
 
     Returns
     -------
@@ -88,7 +130,9 @@ def fit(data, p, q=0, *, seed=0, n_restarts=6, n_restarts_perband=4,
         stage-2 search, ``hess_inv`` is the inverse Hessian from the winning
         attempt when it has one, ``loglik_stage1`` is the ordinary
         log-likelihood at the stage-1 point and ``stage1`` its full result
-        (fitted to the centered data, so its means are near zero).
+        (fitted to the centered data, so its means are near zero; with
+        ``standardize`` it is also on the standardized scale). ``scale`` is
+        the per-band divisor used (all ones without ``standardize``).
     """
     d = data.d
     t = np.asarray(data.t_obs, float)
@@ -98,6 +142,16 @@ def fit(data, p, q=0, *, seed=0, n_restarts=6, n_restarts_perband=4,
     offset = np.zeros(d)
     for b in np.unique(band):
         offset[b] = float(np.mean(np.asarray(data.y_obs, float)[band == b]))
+    scale = np.ones(d)
+    if standardize:
+        for b in np.unique(band):
+            sd = float(np.std(y[band == b]))
+            if np.isfinite(sd) and sd > 0:
+                scale[b] = sd
+        y = y / scale[band]
+        R = R / scale[band] ** 2
+        if slopes is not None:
+            slopes = np.asarray(slopes, float) / scale
     cdata = ObservationData(t, y, band, R, d)
 
     rng = np.random.default_rng(seed)
@@ -122,13 +176,22 @@ def fit(data, p, q=0, *, seed=0, n_restarts=6, n_restarts_perband=4,
     # Rebuild the state space from the reported theta rather than reading it
     # off a rung's result, so it is always the unloaded model at that theta,
     # including when the stage-1 point is what comes back.
-    theta = np.asarray(fin["theta"], float).copy()
+    theta = unscale_theta(np.asarray(fin["theta"], float), scale, d, p, q)
     ar, ma, V = unpack_params_jones(theta[:-d], d, p, q)
     F, G, H, Sigma = build_state_space(ar, ma, V, d, p, q)
     theta[-d:] += offset
-    ll = float(fin["ll"])
+    # log-likelihood of y = s z: ll_y = ll_z - sum_b n_b log s_b
+    shift = float(np.sum(np.log(scale[band])))
+    ll = float(fin["ll"]) - shift
     k = count_params(d, p, q)
     res_fin = fin.get("fit_result") or {}
+    hess_inv = res_fin.get("hess_inv")
+    if hess_inv is not None and standardize:
+        try:
+            J = band_scale_jacobian(scale, d, p, q)
+            hess_inv = J[:, None] * np.asarray(hess_inv, float) * J[None, :]
+        except Exception:
+            hess_inv = None
     return {
         "theta": theta,
         "F": F, "G": G, "H": H, "Sigma": Sigma,
@@ -141,8 +204,53 @@ def fit(data, p, q=0, *, seed=0, n_restarts=6, n_restarts_perband=4,
         "grad_norm": float(fin["grad_norm"]),
         "attempt": str(fin["attempt"]),
         "trail": fin["trail"],
-        "hess_inv": res_fin.get("hess_inv"),
-        "loglik_stage1": float(fin["ll_start"]),
+        "hess_inv": hess_inv,
+        "loglik_stage1": float(fin["ll_start"]) - shift,
         "stage1": stage1,
-        "slopes": slopes,
+        "slopes": None if slopes is None else np.asarray(slopes, float) * scale,
+        "scale": scale,
+    }
+
+
+DEFAULT_ORDERS = ((1, 0), (2, 0), (2, 1))
+
+
+def fit_orders(data, orders=DEFAULT_ORDERS, **fit_kwargs):
+    """Fit several orders with `fit` and pick one by AICc.
+
+    Parameters
+    ----------
+    data : ObservationData
+        The light curve, as for `fit`.
+    orders : sequence of (p, q)
+        The candidate orders. The default is the three the papers compare:
+        MCARMA(1,0) (the multivariate damped random walk), (2,0) and (2,1).
+    **fit_kwargs
+        Passed to `fit` for every order (``seed``, ``n_restarts``, ...).
+
+    Returns
+    -------
+    dict
+        ``fits``: ``{(p, q): result}``, each result as `fit` returns it.
+        ``aicc``: ``{(p, q): AICc}``. ``best``: the order with the smallest
+        AICc. ``delta_aicc``: ``{(p, q): AICc - min AICc}``.
+        ``all_converged``: whether stage 2 converged at every order.
+
+    Notes
+    -----
+    An order whose stage 2 did not converge reports a log-likelihood that
+    is a lower bound on its maximum, so its AICc is an upper bound. Check
+    ``fits[order]["converged"]`` before reading a close comparison.
+    """
+    fits = {}
+    for p, q in orders:
+        fits[(int(p), int(q))] = fit(data, int(p), int(q), **fit_kwargs)
+    aicc = {k: r["aicc"] for k, r in fits.items()}
+    best = min(aicc, key=aicc.get)
+    return {
+        "fits": fits,
+        "aicc": aicc,
+        "best": best,
+        "delta_aicc": {k: v - aicc[best] for k, v in aicc.items()},
+        "all_converged": all(r["converged"] for r in fits.values()),
     }

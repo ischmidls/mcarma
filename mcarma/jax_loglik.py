@@ -3,8 +3,6 @@ mcarma/jax_loglik.py
 ====================
 Analytic (autodiff) value-and-gradient for the MCARMA negative log-likelihood.
 
-See docs/METHODS.Rmd sec 13 (JAX analytic gradient; same Lyapunov Qd as numpy).
-
 Motivation
 ----------
 ``fit.fit`` calls ``scipy.optimize.minimize`` with NO ``jac=``, so BFGS

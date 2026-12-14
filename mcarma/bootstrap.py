@@ -1,8 +1,6 @@
 """Per-object parametric bootstrap: SE for every parameter + finite-sample
 bias-correction of the MA coefficient b.
 
-See docs/METHODS.Rmd sec 8-9 (bias-correction b_bc = 2*b_hat - boot_mean; subsampling SE).
-
 Why this exists.  The MLE of a moving-average coefficient carries a known
 O(1/n) downward finite-sample bias (Cox & Snell 1968 for the general MLE
 expansion; Cordeiro & Klein 1994 for ARMA specifically; the classic MA(1)
@@ -17,9 +15,13 @@ from the study's (narrow) parameter region: for each object we simulate from its
 OWN fit on its OWN cadence, refit with the same per-band warm start, and take the
 empirical mean/SD over refits.  bias-corrected theta = 2*theta_fit - boot_mean.
 
-Mirrors the validated real-data bootstrap in fits/process_quasars/validate_object.py
-(object 1035792).  Depends only on the mcarma package (warm start, simulate, fit,
-per-band centering), so it lives here in the core library.
+Which estimator refits each replicate.  With ``prior=None`` (the default)
+every replicate is refit with `mcarma.fit`, the two-stage estimator, so the
+bootstrap describes the same estimator that produced ``theta_fit``.  Passing a
+dict of penalty keywords instead refits with the single-stage
+`mcarma.fit_penalized` under those keywords from a per-band warm start, which
+is how the paper's real-data bootstrap ran (``{}`` gives that function's
+defaults, the legacy band hinge).  Before 0.3.0, ``prior=None`` meant ``{}``.
 """
 import logging
 import warnings
@@ -30,8 +32,34 @@ from mcarma.model_utils import build_perband_warm_theta
 from mcarma.observation import ObservationData
 from mcarma.simulate import simulate
 from mcarma.fit import fit
+from mcarma.estimate import fit as fit_two_stage
 
 _log = logging.getLogger(__name__)
+
+
+def _refit(t, y, band, R, d, p, q, prior, n_restarts_perband, maxiter,
+           use_jax_grad, rng):
+    """Refit one replicate: two-stage when ``prior`` is None, else single-stage.
+
+    ``y`` is already centered per band. The single-stage branch draws from
+    ``rng`` in the same order as before 0.3.0, so explicit-prior runs repeat.
+    """
+    db = ObservationData(t, y, band, R, d=d)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        if prior is None:
+            r = fit_two_stage(db, p, q, seed=int(rng.integers(1 << 31)),
+                              n_restarts=1,
+                              n_restarts_perband=n_restarts_perband,
+                              use_jax_grad=use_jax_grad, maxiter=maxiter)
+        else:
+            warm = build_perband_warm_theta(
+                t, y, band, R, d=d, p=p, q=q,
+                n_restarts=n_restarts_perband,
+                seed=int(rng.integers(1 << 31)))
+            r = fit(db, p, q, n_restarts=1, warm_theta=warm,
+                    maxiter=maxiter, use_jax_grad=use_jax_grad, **prior)
+    return np.asarray(r["theta"], dtype=float)
 
 
 def parametric_bootstrap_se(theta_fit, data, p, q, prior=None, n_boot=24,
@@ -40,9 +68,10 @@ def parametric_bootstrap_se(theta_fit, data, p, q, prior=None, n_boot=24,
     """Parametric bootstrap of the fit at (p, q) on `data`'s exact design.
 
     Simulate `n_boot` CARMA(p,q) light curves from `theta_fit` on the same
-    times / bands / per-obs noise as `data`, refit each at (p,q) with a per-band
-    warm start (no slopes: the simulated process is trend-free), and summarise
-    the refit theta vectors.
+    times / bands / per-obs noise as `data`, refit each at (p,q) (no slopes: the
+    simulated process is trend-free), and summarise the refit theta vectors.
+    ``prior=None`` refits with `mcarma.fit`; a dict of penalty keywords refits
+    with `mcarma.fit_penalized` under them (see the module docstring).
 
     Returns dict(theta_se, boot_mean, theta_bc, boot_n, boot_thetas) or None if
     fewer than 2 reps succeeded.  theta_bc = 2*theta_fit - boot_mean is the
@@ -55,8 +84,6 @@ def parametric_bootstrap_se(theta_fit, data, p, q, prior=None, n_boot=24,
     band = data.band
     R = np.array([data.R_list[k][0, 0] for k in range(data.n)])
     tmpl = ObservationData(t, np.zeros(data.n), band, R, d=d)
-    prior = prior or {}
-
     thetas = []
     for m in range(n_boot):
         rng = np.random.default_rng(seed0 + m)
@@ -65,16 +92,8 @@ def parametric_bootstrap_se(theta_fit, data, p, q, prior=None, n_boot=24,
                            initial_state="stationary",
                            seed=int(rng.integers(1 << 31)))
             yb = center_bands(t, sim.data.y_obs, band)
-            db = ObservationData(t, yb, band, R, d=d)
-            warm = build_perband_warm_theta(
-                t, yb, band, R, d=d, p=p, q=q,
-                n_restarts=n_restarts_perband,
-                seed=int(rng.integers(1 << 31)))
-            with warnings.catch_warnings():
-                warnings.simplefilter("ignore")
-                r = fit(db, p, q, n_restarts=1, warm_theta=warm,
-                        maxiter=maxiter, use_jax_grad=use_jax_grad, **prior)
-            th = np.asarray(r["theta"], dtype=float)
+            th = _refit(t, yb, band, R, d, p, q, prior, n_restarts_perband,
+                        maxiter, use_jax_grad, rng)
             if th.shape != theta_fit.shape:
                 continue
             thetas.append(th)
@@ -126,7 +145,6 @@ def subsampling_se(theta_fit, data, p, q, prior=None, m=None, n_sub=40,
     y = np.asarray(data.y_obs, dtype=float)
     R = np.array([data.R_list[k][0, 0] for k in range(data.n)])
     n = int(data.n)
-    prior = prior or {}
     if m is None:
         m = int(round(n ** (2.0 / 3.0)))
     m = int(max(d + 2, min(m, n - 1)))
@@ -148,16 +166,8 @@ def subsampling_se(theta_fit, data, p, q, prior=None, m=None, n_sub=40,
         idx = np.sort(np.concatenate(parts))
         try:
             ys = center_bands(t[idx], y[idx], band[idx])
-            ds = ObservationData(t[idx], ys, band[idx], R[idx], d=d)
-            warm = build_perband_warm_theta(
-                t[idx], ys, band[idx], R[idx], d=d, p=p, q=q,
-                n_restarts=n_restarts_perband,
-                seed=int(rng.integers(1 << 31)))
-            with warnings.catch_warnings():
-                warnings.simplefilter("ignore")
-                r = fit(ds, p, q, n_restarts=1, warm_theta=warm,
-                        maxiter=maxiter, use_jax_grad=use_jax_grad, **prior)
-            th = np.asarray(r["theta"], dtype=float)
+            th = _refit(t[idx], ys, band[idx], R[idx], d, p, q, prior,
+                        n_restarts_perband, maxiter, use_jax_grad, rng)
             if th.shape != theta_fit.shape:
                 continue
             thetas.append(th)

@@ -40,11 +40,11 @@ import logging as _logging
 _logging.getLogger(__name__).addHandler(_logging.NullHandler())
 
 from .observation import ObservationData
-from .estimate import fit
+from .estimate import fit, fit_orders
 from .fit import fit as fit_penalized
 from .model_utils import compute_aicc
 from .simulate import simulate, mcarma_psd
-from .reporting import sigma_to_var_corr
+from .reporting import sigma_to_var_corr, coherence, timescales
 
 # The one place the version is written. pyproject.toml derives the
 # distribution version from this attribute, so the two cannot drift; they
@@ -54,10 +54,13 @@ __version__ = "0.2.0"
 __all__ = [
     "ObservationData",
     "fit",
+    "fit_orders",
     "fit_penalized",
     "compute_aicc",
     "simulate",
     "mcarma_psd",
     "sigma_to_var_corr",
+    "coherence",
+    "timescales",
     "__version__",
 ]

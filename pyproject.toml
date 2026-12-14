@@ -52,12 +52,15 @@ analysis = ["pandas>=2.0", "statsmodels>=0.14"]
 # What CI installs: the test runner plus the two packaging tools the build
 # check calls.
 dev = ["pytest>=7", "build>=1.0", "twine>=5.0"]
+# Builds the documentation site (mkdocs.yml, pages in pkgdocs/).
+docs = ["mkdocs-material>=9.5", "mkdocstrings[python]>=0.25"]
 
 # The paper entries wait for identifiers; CITATION.cff carries the same TODO.
 [project.urls]
 Homepage = "https://github.com/ischmidls/mcarma"
 Repository = "https://github.com/ischmidls/mcarma"
 Issues = "https://github.com/ischmidls/mcarma/issues"
+Documentation = "https://mcarma.readthedocs.io/"
 
 [tool.setuptools]
 packages = ["mcarma"]

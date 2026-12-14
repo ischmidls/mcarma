@@ -70,8 +70,11 @@ def fit_and_score(data, p, q, *, warm_theta=None, prior_kwargs=None,
         return out
 
     # Otherwise route through the shared SE dispatcher (full covariance).
+    # The SE must differentiate the objective `fit` used: with no prior that is
+    # neg_loglik's defaults ({}), not the plain likelihood that None selects.
     seres = standard_errors(theta, data, p, q, result=result,
-                            prior_kwargs=prior_kwargs, source=se, use_jax=use_jax,
+                            prior_kwargs=(prior_kwargs or {}), source=se,
+                            use_jax=use_jax,
                             hess_method=hess_method)
     cov = seres["cov"]
     out["theta_se"] = np.asarray(seres["theta_se"])

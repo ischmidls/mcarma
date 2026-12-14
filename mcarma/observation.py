@@ -71,3 +71,67 @@ class ObservationData:
             C = np.zeros((1, d))
             C[0, b_obs] = 1.0
             self.C_list.append(C)
+    @classmethod
+    def from_magnitudes(cls, t_obs, mag, mag_err, band, d=None, *,
+                        system="pogson", band_names=None, normalize=True,
+                        m_ref=None):
+        """Build the container from magnitudes, fitting in flux.
+
+        Converts each magnitude and its error to a flux density with
+        `mcarma.photometry.mag_to_flux` (delta-method errors) and, by default,
+        divides each band by its mean flux. Observations are sorted by time.
+
+        Parameters
+        ----------
+        t_obs : (n,) float array
+            Observation times (any order).
+        mag, mag_err : (n,) float arrays
+            Magnitudes and their one-sigma errors.
+        band : (n,) int array
+            Band index of each observation, values in {0, ..., d-1}.
+        d : int, optional
+            Number of bands; defaults to ``max(band) + 1``.
+        system : {"pogson", "sdss_asinh"}
+            Magnitude system; SDSS photometry is ``"sdss_asinh"``.
+        band_names : sequence of str, optional
+            Filter name of each band index (e.g. ``"ugriz"``); needed for
+            ``"sdss_asinh"``.
+        normalize : bool
+            Divide each band by its mean flux (recommended; see
+            `mcarma.photometry.normalize_bands`). When False the data are in
+            microjansky.
+        m_ref : (n,) float array, optional
+            Magnitudes at which the flux-error derivative is evaluated.
+
+        Returns
+        -------
+        ObservationData
+            With two extra attributes: ``flux_scale``, the (d,) mean flux per
+            band in microjansky (all ones when ``normalize`` is False), and
+            ``units``, ``"normalized flux"`` or ``"uJy"``.
+        """
+        from .photometry import mag_to_flux, normalize_bands
+
+        t = np.asarray(t_obs, dtype=float)
+        band = np.asarray(band, dtype=int)
+        order = np.argsort(t, kind="stable")
+        t, band = t[order], band[order]
+        mag = np.asarray(mag, dtype=float)[order]
+        mag_err = np.asarray(mag_err, dtype=float)[order]
+        if m_ref is not None:
+            m_ref = np.asarray(m_ref, dtype=float)[order]
+        if d is None:
+            d = int(band.max()) + 1
+        f, sf = mag_to_flux(mag, mag_err, system=system, band=band,
+                            band_names=band_names, m_ref=m_ref)
+        R = sf ** 2
+        if normalize:
+            f, R, scale = normalize_bands(f, R, band, d)
+            units = "normalized flux"
+        else:
+            scale = np.ones(d)
+            units = "uJy"
+        obj = cls(t, f, band, R, d)
+        obj.flux_scale = scale
+        obj.units = units
+        return obj

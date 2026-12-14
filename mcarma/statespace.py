@@ -10,8 +10,6 @@ Provides core functionality for MCARMA simulation and inference:
      block-matrix extraction, which was sign-flipped/divergent -- see below).
   2. stationary_cov() - Stationary covariance via continuous Lyapunov equation
 
-See docs/METHODS.Rmd sec 3 for the discretization math.
-
 These functions are used by the simulation engine and Kalman filter to handle
 irregularly spaced observations correctly.
 
@@ -43,7 +41,7 @@ top-left −F block is *anti-stable* (its eigenvalues are −λᵢ, which have p
 real part because F is Hurwitz), so exp(M·Δt) grows like e^{|Re λ|·Δt} and
 overflows past a few fast-mode time constants (~1e39 at a seasonal gap); an
 earlier implementation here was additionally sign-flipped. The Lyapunov form above
-replaces it and uses only the bounded, stable Φ. See docs/METHODS.Rmd §3.
+replaces it and uses only the bounded, stable Φ.
 
 Large-Δt Handling
 -----------------
@@ -173,7 +171,7 @@ def transition_and_noise(F, G, V, dt,
     Compute exact discrete-time state transition Phi and integrated process
     noise covariance Q via the stationary Lyapunov identity
     Q = P0 - Phi P0 Phi^T (NOT the Van Loan block-matrix extraction, which
-    overflows at large gaps -- see the module docstring and docs/METHODS.Rmd §3).
+    overflows at large gaps -- see the module docstring).
 
     Discretizes:
         dZ = F Z dt + G dB,   Cov(dB) = V dt
