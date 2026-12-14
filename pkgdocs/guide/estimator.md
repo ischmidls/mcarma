@@ -52,9 +52,17 @@ into roots and timescales, and `res["Sigma"]`, `res["mu"]`, `res["F"]`,
 ## The likelihood
 
 The log-likelihood is computed exactly by the Kalman filter's
-prediction-error decomposition. Between two observation times the state moves
-by the matrix exponential of \(F\) over the gap, with the exact process-noise
-covariance for that gap (Van Loan's method), so irregular sampling needs no
+prediction-error decomposition. Across a gap \(\Delta t\) between two
+observations the state moves by \(\Phi = e^{F\Delta t}\) and picks up the
+process-noise covariance
+
+\[
+Q(\Delta t) = \int_0^{\Delta t} e^{Fs} G\Sigma G^\top e^{F^\top s}\,ds
+= P_0 - \Phi P_0 \Phi^\top,
+\]
+
+where \(P_0\) is the stationary covariance of the state, the solution of
+\(FP_0 + P_0F^\top + G\Sigma G^\top = 0\). So irregular sampling needs no
 binning or interpolation. The gradient comes from JAX automatic
 differentiation (`use_jax_grad=True`, the default).
 
@@ -66,15 +74,24 @@ root runs to a timescale the data cannot resolve. So the fit runs in two
 stages.
 
 **Stage 1** maximizes a penalized likelihood. It starts from independent
-single-band fits and tries `n_restarts` starting points. The penalties are:
+single-band fits and tries `n_restarts` starting points. Each penalty is zero
+inside a range and equals \(\tfrac{\lambda}{2}x^2\) outside it, where \(x\)
+is the distance to the range on the log scale and \(\lambda\) is the weight
+given below. The penalties are:
 
-- a soft box on each band's driver variance \(\Sigma_{bb}\), from
-  \((10^{-4} s_b)^2\) to \((10 s_b)^2\) where \(s_b\) is the band's sample
-  standard deviation,
-- a prior on each AR and MA root that is flat for timescales between
-  \(0.3\,\Delta t_b\) and \(0.2\,T\) (median spacing \(\Delta t_b\) of band
-  \(b\), total span \(T\)) and quadratic in log frequency outside,
-- a floor on the damping of each AR root,
+- a soft box on the driver variances. With \(\Sigma = LL^\top\) (Cholesky),
+  the range for each \(L_{bb}^2\) is \((10^{-4} s_b)^2\) to
+  \((10 s_b)^2\), where \(s_b\) is band \(b\)'s sample standard deviation
+  (weight 10). \(L_{11}^2\) is \(\Sigma_{11}\); for a later band
+  \(L_{bb}^2\) is the variance of its driver given the drivers of the bands
+  before it.
+- a prior on the modulus of each AR and MA root (one over its timescale),
+  with range \(0.7\,\Delta t\) to \(0.2\,T\) for the timescale
+  (weight 1000). Here \(T\) is the total time span and \(\Delta t\) is the
+  largest of the bands' median spacings between observations, one value for
+  all bands.
+- a penalty on each AR root \(r\) whose decay time
+  \(1/|\operatorname{Re} r|\) is longer than \(0.2\,T\) (weight 1000).
 - diagonal loading: \(\Sigma\) is replaced by
   \(\Sigma + 0.05\,(\operatorname{tr}\Sigma/d)\,I\) inside the likelihood.
 
@@ -88,8 +105,9 @@ Everything `fit` reports comes from stage 2: `theta`, `Sigma`, `loglik`,
 `aicc`. The penalties only decide where stage 2 starts.
 
 `res["converged"]` is True when stage 2 met both conditions. When no attempt
-did, `fit` returns the stage-1 point rescored on the ordinary likelihood and
-sets `converged` to False. `res["trail"]` lists every stage-2 attempt with its
+did, `fit` returns the best point it reached (the stage-1 point or an
+attempt's end point, whichever has the higher ordinary likelihood) and sets
+`converged` to False. `res["trail"]` lists every stage-2 attempt with its
 log-likelihood and gradient norm.
 
 ## Settings you might change

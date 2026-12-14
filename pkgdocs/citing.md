@@ -1,6 +1,6 @@
 # Citing
 
-If you use mcarma, please cite the software release you used and the two
+If you use `mcarma`, please cite the software release you used and the two
 papers that describe the method. The repository's `CITATION.cff` lists all
 three, and GitHub's "Cite this repository" button formats them.
 
@@ -13,9 +13,32 @@ three, and GitHub's "Cite this repository" button formats them.
   Continuous-Time Autoregressive Moving Average Processes for Astronomical
   Multiband Time Series, [arXiv:2609.28419](https://arxiv.org/abs/2609.28419).
 
-The first paper applies mcarma to Stripe 82 quasars and simulated Rubin LSST
+The first paper applies the package to Stripe 82 quasars and simulated Rubin LSST
 light curves. The second covers the estimator, its computation and when the
 model parameters are identifiable.
+
+```bibtex
+@misc{schmidlkofer2026beyond,
+  author        = {Schmidlkofer, Izak and Hu, Zhirui and Yu, Weixiang and Tak, Hyungsuk},
+  title         = {Beyond the Damped Random Walk: Multiband {AGN} Variability
+                   from {SDSS} to {Rubin LSST}},
+  year          = {2026},
+  eprint        = {2610.14618},
+  archivePrefix = {arXiv},
+  primaryClass  = {astro-ph.GA},
+  note          = {Submitted to ApJ}
+}
+
+@misc{schmidlkofer2026mcarma,
+  author        = {Schmidlkofer, Izak and Hu, Zhirui and Shi, Lishan and Yu, Weixiang and Tak, Hyungsuk},
+  title         = {Multivariate Continuous-Time Autoregressive Moving Average
+                   Processes for Astronomical Multiband Time Series},
+  year          = {2026},
+  eprint        = {2609.28419},
+  archivePrefix = {arXiv},
+  primaryClass  = {stat.AP}
+}
+```
 
 ## Software
 
@@ -25,7 +48,7 @@ version you ran, which `mcarma.__version__` reports, using the entry in
 
 ## Earlier work
 
-mcarma builds on
+The package builds on
 
 - Kelly, B. C., Becker, A. C., Sobolewska, M., Siemiginowska, A., and Uttley, P.
   (2014), Flexible and scalable methods for quantifying stochastic variability
@@ -33,4 +56,4 @@ mcarma builds on
 - Hu, Z. and Tak, H. (2020), Modeling stochastic variability in multiband time
   series data, AJ 160, 265.
 
-mcarma is released under the Apache License 2.0.
+The package is released under the Apache License 2.0.

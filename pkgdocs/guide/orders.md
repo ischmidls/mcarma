@@ -38,13 +38,12 @@ computed yourself.
 
 - **Convergence.** If an order's stage 2 did not converge, its log-likelihood
   is a lower bound and its AICc an upper bound. A higher order that "loses"
-  without converging may still be the better model. Check `out["all_converged"]`, or
-  `out["fits"][order]["converged"]` for one order.
+  without converging may still be the better model. Check
+  `out["all_converged"]`, or `out["fits"][order]["converged"]` for one order.
 - **Nesting.** (1,0) is a limiting case of (2,0) (one AR root sent to a
-  short timescale), and (2,0) is the limit of (2,1) as its MA coefficient goes to
-  zero. So a
-  higher order's log-likelihood should not fall far below a lower order's. If
-  it does, the higher order's search missed its maximum: refit it with another
-  `seed` or more `n_restarts`.
+  short timescale), and (2,0) is the limit of (2,1) as its MA coefficient goes
+  to zero. So a higher order's log-likelihood should not fall far below a
+  lower order's. If it does, the higher order's search missed its maximum:
+  refit it with another `seed` or more `n_restarts`.
 - **Small differences.** A difference of a few AICc units between two orders
   is weak evidence for either.

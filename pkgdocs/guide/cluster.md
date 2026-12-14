@@ -1,9 +1,12 @@
 # Running many fits
 
-One fit of one order takes seconds to a few minutes, depending on the order,
-the number of bands and the number of restarts. Most of the time goes to the
-optimizer's restarts and the stage-2 attempts, not to the number of
-measurements. For a catalog, run one object (or one object and order) per
+Fits are slow. In our Stripe 82 analysis we fitted the three standard orders
+to each five-band quasar with 400 or more measurements, on two cores of a
+cluster node. Over 92 quasars the median took 52 minutes, half took between 34
+and 71 minutes, and the slowest took 3.7 hours. The quasar in
+[Getting started](../getting-started.md) took 11 minutes. Most of the time
+goes to the optimizer's restarts and the stage-2 attempts, not to the number
+of measurements. For a catalog, run one object (or one object and order) per
 task of a job array.
 
 ## A SLURM array
@@ -34,9 +37,9 @@ json.dump({"object": path, "best": [p, q],
 ```bash
 #!/bin/bash
 #SBATCH --array=0-999
-#SBATCH --cpus-per-task=1
-#SBATCH --time=02:00:00
-export OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
+#SBATCH --cpus-per-task=2
+#SBATCH --time=08:00:00
+export OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2
 python fit_one.py "$SLURM_ARRAY_TASK_ID"
 ```
 
@@ -51,7 +54,7 @@ Notes:
 
 ## Logging
 
-mcarma logs progress through Python's `logging` module and attaches no
+The package logs progress through Python's `logging` module and attaches no
 handler, so it prints nothing until you configure one. The `basicConfig` line
 above sends the progress lines to the job's output file. Use
 `level=logging.WARNING` to see only problems.

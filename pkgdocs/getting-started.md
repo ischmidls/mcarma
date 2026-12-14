@@ -3,15 +3,15 @@
 This page fits one SDSS Stripe 82 quasar in all five bands, picks the model
 order, and reads off its timescales, spectrum and cross-band coherence. The
 light curve ships with the repository as `examples/data/1000679`; download it
-from GitHub or clone the repository. The whole page runs in a few minutes on a
-laptop.
+from GitHub or clone the repository.
 
 ## 1. Load the light curve
 
 Each row of a Stripe 82 file holds an epoch's `(MJD, mag, err)` for u, g, r,
 i and z (15 columns), then RA and Dec. Missing points are marked with a
-magnitude of -99.99. mcarma wants one row per scalar measurement, so we
-flatten the file into four arrays: time, magnitude, error and band index.
+magnitude of -99.99. The `mcarma` package wants one row per scalar
+measurement, sorted in time, so we flatten the file into four arrays (time,
+magnitude, error and band index) and sort them by time.
 
 ```python
 import numpy as np
@@ -25,6 +25,10 @@ for row in raw:
             continue
         t.append(tb); mag.append(mb); err.append(eb); band.append(b)
 t, mag, err, band = map(np.asarray, (t, mag, err, band))
+
+# the five bands of one row have slightly different MJDs, so sort
+order = np.argsort(t, kind="stable")
+t, mag, err, band = (a[order] for a in (t, mag, err, band))
 ```
 
 The example scripts do the same with stricter cuts in
@@ -44,6 +48,12 @@ data = ObservationData.from_magnitudes(
 data.units          # 'normalized flux'
 data.flux_scale     # mean flux of each band, microjansky
 ```
+
+![The quasar's light curve in the five bands, each divided by its mean flux](img/getting-started-lightcurve.png)
+
+The light curve has 58 to 64 epochs per band: one in 1998 and the rest in
+seven observing seasons from 2001 to 2007. Error bars are one standard
+deviation.
 
 To fit in magnitudes instead, build the container directly with the
 measurement variance:
@@ -72,8 +82,13 @@ out["all_converged"]
 two-stage estimator: a penalized search for a good starting point, then the
 ordinary maximum-likelihood fit from there. Check `all_converged` before you
 trust the comparison: an order whose second stage did not converge reports the
-likelihood at its starting point, so its AICc is only an upper bound. See
+best point it reached, which is not a maximum of the likelihood, so its AICc is
+only an upper bound. See
 [Choosing the order](guide/orders.md).
+
+For this quasar `fit_orders` took 11 minutes on two cores of a cluster node.
+All three orders converged and AICc selected (2, 0); the AICc of (1, 0) was
+2.6 higher and that of (2, 1) 4.1 higher.
 
 ## 4. Read the fit
 
@@ -108,6 +123,12 @@ psd[:, 2, 2]                                # the r band's spectrum
 The diagonal `psd[:, b, b]` is band `b`'s power spectrum, in the units of the
 data squared per (cycle/day). For normalized flux that is the fractional
 variance per unit frequency.
+
+![The fitted power spectrum of each band for the selected order](img/getting-started-psd.png)
+
+The dashed lines mark one over the span of the light curve and one over the
+largest per-band median spacing between measurements. The data say little
+about the spectrum outside them.
 
 ## Next
 

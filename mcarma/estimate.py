@@ -143,8 +143,9 @@ def fit(data, p, q=0, *, seed=0, n_restarts=6, n_restarts_perband=4,
         same number, under the key the single-stage result uses. ``k`` and
         ``aicc``. ``converged``: stage 2 rose above its start and ended
         stationary on the ordinary likelihood; when no attempt managed that,
-        the stage-1 point is returned rescored on the ordinary likelihood and
-        this is False. ``grad_norm``, ``attempt`` and ``trail`` describe the
+        the point with the highest ordinary likelihood among the stage-1
+        point and the attempts' end points is returned and this is False.
+        ``grad_norm``, ``attempt`` and ``trail`` describe the
         stage-2 search, ``hess_inv`` is the inverse Hessian from the winning
         attempt when it has one, ``loglik_stage1`` is the ordinary
         log-likelihood at the stage-1 point and ``stage1`` its full result

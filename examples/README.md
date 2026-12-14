@@ -4,11 +4,11 @@ Three runnable examples on a real SDSS Stripe 82 quasar light curve that ships
 with the package. Nothing here needs the research tree, a cluster, or any data
 you have to download.
 
-| script | what it does | roughly how long |
+| script | what it does | time on two cluster cores |
 | --- | --- | --- |
-| `one_band_psd.py` | fits one filter, prints the variability timescale and the spectrum around its break | 10 seconds |
+| `one_band_psd.py` | fits one filter, prints the variability timescale and the spectrum around its break | 30 seconds |
 | `cross_band_coherence.py` | fits all five filters as one process, prints the cross-band coherence, plots the five spectra | 1 minute |
-| `sdss_stripe82_demo.py` | the full walkthrough: the (1,0)/(2,0)/(2,1) order ladder, AICc selection, light curve and PSD figure | several minutes |
+| `sdss_stripe82_demo.py` | the full walkthrough: the (1,0)/(2,0)/(2,1) order ladder, AICc selection, light curve and PSD figure | 12 minutes (2 with `--quick`) |
 
 ```bash
 pip install mcarma[plots]
@@ -45,8 +45,7 @@ It prints the driving correlation matrix and its square, the shared fraction of
 variance for each band pair, and plots the five marginal spectra together.
 
 The joint fit is warm started from five independent single-band fits, which is
-what the production pipeline does: a 25-parameter search started at random takes
-minutes, started from the per-band fits it takes seconds.
+what the production pipeline does.
 
 ## The full walkthrough
 
@@ -75,7 +74,7 @@ curves released by MacLeod et al.
 
 `examples/stripe82.py` holds the pieces the three scripts share: the file
 format and the AICc parameter count. It is
-example scaffolding, not part of the public API.
+example code, not part of the public API.
 
 ## Demo versus production
 

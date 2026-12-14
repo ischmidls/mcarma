@@ -9,8 +9,8 @@ dependence across bands is modeled through correlated stochastic drivers. The
 resulting matrix-valued power spectral density characterizes both marginal
 variability within individual bands and dependence across bands.
 
-mcarma supports irregular sampling, heteroscedastic measurement errors, and
-partially observed bands, and fits the joint model by maximum likelihood with
+The package supports irregular sampling, heteroscedastic measurement errors,
+and partially observed bands, and fits the joint model by maximum likelihood with
 state-space computation.
 
 ```bash
@@ -26,9 +26,11 @@ API reference: <https://mcarma.readthedocs.io/>
 import numpy as np
 from mcarma import ObservationData, fit, mcarma_psd
 
-# One scalar measurement per row: time, magnitude, which band, and the
-# measurement variance. Bands need not be observed together.
-data = ObservationData(t_obs=t, y_obs=y, band=band, R=err**2, d=5)
+# One scalar measurement per row: time, magnitude, its error and the band
+# index. Bands need not be observed together. This converts to flux, divides
+# each band by its mean flux, and sorts by time.
+data = ObservationData.from_magnitudes(t, mag, err, band,
+                                       system="sdss_asinh", band_names="ugriz")
 
 res = fit(data, p=2, q=1)                     # the two-stage estimator
 res["aicc"]                                    # model selection score
@@ -49,7 +51,7 @@ psd[:, 2, 2]                                   # the r band's own spectrum
    likelihood, with no penalty.
 
 Every reported quantity comes from stage 2. Each band is centered before
-fitting and the means are shifted back, so pass raw magnitudes. `res["theta"]`
+fitting and the means are shifted back, so pass raw values. `res["theta"]`
 is the fitted parameter vector, `res["loglik"]` the ordinary log-likelihood,
 `res["aicc"]` the AICc built from it, and `res["converged"]` says whether stage
 2 reached a stationary point above its start. `res["hess_inv"]` carries the
@@ -69,11 +71,11 @@ Three runnable examples are included using an SDSS Stripe 82 quasar light curve
 distributed with the package. The examples require no external data downloads
 and can be run on a standard computer.
 
-| script | what it does | roughly how long |
+| script | what it does | time on two cluster cores |
 | --- | --- | --- |
-| `one_band_psd.py` | fits one filter, prints the variability timescale and the spectrum around its break | 10 seconds |
+| `one_band_psd.py` | fits one filter, prints the variability timescale and the spectrum around its break | 30 seconds |
 | `cross_band_coherence.py` | jointly fits all five filters and estimates cross-band coherence and marginal PSDs | 1 minute |
-| `sdss_stripe82_demo.py` | the full walkthrough: the (1,0)/(2,0)/(2,1) order ladder, AICc selection, light curve and PSD figure | several minutes |
+| `sdss_stripe82_demo.py` | the full walkthrough: the (1,0)/(2,0)/(2,1) order ladder, AICc selection, light curve and PSD figure | 12 minutes (2 with `--quick`) |
 
 ```bash
 pip install mcarma[plots]
@@ -92,7 +94,7 @@ examples directory carries a longer walkthrough of what each one shows.
 
 ## Model
 
-mcarma represents a $d$-band astronomical time series as a joint
+The package represents a $d$-band astronomical time series as a joint
 continuous-time stochastic process. Band-specific ARMA dynamics determine the
 marginal temporal behavior, while correlated Wiener drivers introduce
 dependence across bands.
@@ -110,13 +112,15 @@ Parameter vector:
 theta = [ AR | MA | chol(Sigma) | mu ],   dim = d*p + d*q + d(d+1)/2 + d
 ```
 
-AR/MA factor coefficients are stored in log space (positive roots). An MA linear
-factor `b` places a zero at frequency `1/b`, so to put a zero in the observable
-band you set `b = 1/omega_z`. That convention matters.
+AR and MA factor coefficients are stored as logs, so they are positive and
+every AR and MA root has a negative real part. For $q=1$ the MA polynomial is
+$1+\beta s$, whose zero is at $s=-1/\beta$, so a zero at angular frequency
+$\omega_z$ needs $\beta = 1/\omega_z$.
 
 The likelihood is the Kalman prediction-error decomposition
 (`mcarma/kalman.py`) with exact irregular-gap transitions
-(`mcarma/statespace.py`, Lyapunov `Qd`). The analytic
+(`mcarma/statespace.py`: the gap noise covariance is
+$Q = P_0 - \Phi P_0 \Phi^\top$, with $P_0$ the stationary covariance). The analytic
 gradient and Hessian-vector products are in
 `mcarma/jax_loglik.py` and are what `use_jax_grad=True`
 selects. The penalties in stage 1 improve numerical stability and steer the
@@ -148,7 +152,7 @@ logging.basicConfig(level=logging.INFO, format="%(message)s")
 ## References
 
 - Kelly, B. C. et al. (2014), CARMA for stochastic variability.
-- Hu, Z. et al. (2020), multiband damped random walk.
+- Hu, Z. and Tak, H. (2020), multiband damped random walk.
 - Jones & Ackerson (1990); Cox & Snell (1968); Cordeiro & Klein (1994);
   Politis, Romano & Wolf (1999).
 

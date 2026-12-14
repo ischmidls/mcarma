@@ -135,9 +135,15 @@ def timescales(theta, d, p, q):
         if q:
             # expand_jones_to_coeffs returns [1, c_{q-1}, ..., c_0]; the MA
             # polynomial is 1 + c_0 s + ... , so highest power first it is
-            # [c_{q-1}, ..., c_0, 1] (see build_state_space).
+            # [c_{q-1}, ..., c_0, 1] (see build_state_space). Its zeros are
+            # the reciprocals of the roots of the monic polynomial c itself,
+            # which always has q finite roots. A fitted MA coefficient can
+            # underflow to 0 (the MA term vanished); the zero is then at
+            # infinity and its timescale is 0.
             c = expand_jones_to_coeffs(ma[b], q)
-            z = np.roots(np.append(c[1:], 1.0)).astype(complex)
+            w = np.roots(c).astype(complex)
+            with np.errstate(divide="ignore", invalid="ignore"):
+                z = np.where(w == 0, complex(-np.inf, 0.0), 1.0 / w)
             ma_roots[b] = z[np.argsort(np.abs(z.real), kind="stable")]
     with np.errstate(divide="ignore"):
         return {

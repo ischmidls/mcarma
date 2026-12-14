@@ -1,6 +1,6 @@
 # Uncertainty
 
-mcarma has three ways to get standard errors for a fit. All three are for
+The package has three ways to get standard errors for a fit. All three are for
 the ordinary likelihood at the stage-2 point.
 
 ## From the curvature (fast)
@@ -18,7 +18,8 @@ This polishes `theta` to a stationary point of the ordinary likelihood, takes
 the Hessian there (exactly, with JAX, when `use_jax=True`) and inverts it. The
 result is the usual inverse observed information.
 
-By default this is the ordinary likelihood, the one `fit` reports at. For a
+By default the Hessian is of the ordinary likelihood, the one `fit`
+maximizes in stage 2. For a
 single-stage `fit_penalized` fit, pass the penalty arguments that fit used as
 `prior_kwargs` (`{}` for its defaults). For a fit with trends, pass the same
 `slopes=` you gave `fit`; they are not read from `res`.
@@ -30,8 +31,8 @@ Cholesky block.
 
 When `se["pd"]` is False the Hessian has a negative or zero eigenvalue, and
 `cov` is computed with a pseudo-inverse. This happens most often when a
-driver variance sits near zero. Treat the standard errors of those
-coordinates with suspicion; the others are usually fine.
+driver variance sits near zero. The standard errors of the coordinates in
+that direction are then unreliable.
 
 ## Parametric bootstrap
 

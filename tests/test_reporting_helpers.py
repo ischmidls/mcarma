@@ -32,6 +32,24 @@ def test_timescales_second_order_with_ma_zero():
     np.testing.assert_allclose(out["tau_ma"][:, 0], [4, 9, 60], rtol=1e-10)
 
 
+def test_timescales_vanished_ma_term():
+    # Real (2,1) fits can drive an MA coefficient to 0 (log-coefficient far
+    # negative). np.roots then dropped or overflowed the zero; it must come
+    # back at infinity with timescale 0, and a tiny one with timescale m.
+    slow, fast = 1 / 150.0, 1 / 2.0
+    ar = [[(slow + fast, slow * fast)]] * 3
+    ma = [[(4.0,)], [(9.0,)], [(60.0,)]]
+    th = _theta(ar, ma)
+    i0 = 3 * 2                          # first MA entry follows d*p AR entries
+    np.testing.assert_allclose(np.exp(th[i0:i0 + 3]), [4, 9, 60])  # log-stored
+    th[i0] = -1e4                       # exp underflows to exactly 0
+    th[i0 + 1] = np.log(1e-300)         # tiny but nonzero
+    out = timescales(th, 3, 2, 1)
+    assert out["tau_ma"][0, 0] == 0.0 and np.isinf(out["ma_roots"][0, 0].real)
+    np.testing.assert_allclose(out["tau_ma"][1:, 0], [1e-300, 60], rtol=1e-10)
+    np.testing.assert_allclose(out["tau_ar"], [[150, 2]] * 3, rtol=1e-8)
+
+
 def test_timescales_complex_pair_period():
     zeta, wn = 0.15, 2 * np.pi / 143.0
     ar = [[(2 * zeta * wn, wn ** 2)]] * 3

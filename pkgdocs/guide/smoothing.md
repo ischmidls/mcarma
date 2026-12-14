@@ -20,6 +20,15 @@ rec["std"]        # posterior standard deviation
 rec["t_obs"], rec["y_obs"]   # band 2's own measurements, for plotting
 ```
 
+![RTS reconstruction of the g band of the Getting started quasar](../img/smoothing-reconstruction.png)
+
+The figure shows the g band of the quasar in [Getting started](../getting-started.md),
+reconstructed from the selected MCARMA(2, 0) fit on a grid that runs 100 days
+past each end of the data. Stripe 82 observed all five bands on the same
+nights, so in a seasonal gap no band has data: the posterior mean moves back
+toward the band's mean and the standard deviation widens toward its stationary
+value.
+
 Pass `mu=res["mu"]` when `y_obs` is not centered, which is the usual case.
 The grid can extend past the data, which gives a forecast whose standard
 deviation grows toward the band's stationary standard deviation.
@@ -27,7 +36,8 @@ deviation grows toward the band's stationary standard deviation.
 `mcarma.smoother.smooth` is the general function underneath. It returns the
 smoothed mean and standard deviation at every observation time, the smoothed
 residuals `y_obs - yhat_smooth` for model checking, and the smoothed mean and
-standard deviation at any evaluation times and bands you pass. `mcarma.rts.plot_order_panels` and
-`plot_order_grid` draw reconstruction figures (they need the `plots` extra).
+standard deviation at any evaluation times and bands you pass.
+`mcarma.rts.plot_order_panels` and `plot_order_grid` draw reconstruction
+figures (they need the `plots` extra).
 
 These modules import JAX at load time. See [Install](../install.md#jax-and-clusters).

@@ -32,8 +32,9 @@ minimizes exactly the function the result is scored on, from exactly the
 starting point, with nothing else in play.
 
 The caller gets ``converged`` and ``attempt`` so a residual failure stays
-visible: a point no attempt could improve is returned as the starting point
-with ``converged=False``, not silently relabeled an MLE.
+visible: when no attempt passes both checks, the point with the highest
+log-likelihood among the start and the attempts' end points is returned with
+``converged=False``.
 """
 import logging
 

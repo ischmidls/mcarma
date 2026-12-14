@@ -29,8 +29,8 @@ own cadence ([Simulating](guide/simulate.md)) to check.
 
 ## `converged` is False. What now?
 
-Stage 2 did not reach a stationary point above its start, so `fit` returned
-the stage-1 point rescored on the ordinary likelihood. Try another `seed`,
+No stage-2 attempt reached a point where the gradient is near zero, so `fit`
+returned the best point it reached, which is not a maximum of the likelihood. Try another `seed`,
 more `n_restarts`, or a lower order. Look at `res["trail"]` to see what each
 stage-2 attempt reached. Do not compare its AICc as if it were a maximum.
 
@@ -76,6 +76,6 @@ Yes, with `d=1`. Then MCARMA(p,q) is the single-band CARMA model of Kelly et
 al. (2014), and (1,0) is the damped random walk. `examples/one_band_psd.py`
 does this.
 
-## How do I cite mcarma?
+## How do I cite `mcarma`?
 
 See [Citing](citing.md).

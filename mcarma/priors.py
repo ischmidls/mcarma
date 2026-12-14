@@ -16,7 +16,9 @@ def sigma_softbox(y, band, d, lam, ceiling_mult, onesided=True, floor_mult=1e-4)
     Per-band soft-box prior on the driving variances, built from the data.
 
     A one-sided log-normal soft box on the Cholesky log-diagonal
-    ``log Sigma_bb``. The floor center is ``2 log(floor_mult sd_b)`` and the
+    ``log L_bb^2``, where ``Sigma = L L^T``. For the first band ``L_11^2`` is
+    ``Sigma_11``; for band b it is the variance of driver b given drivers
+    1, ..., b-1. The floor center is ``2 log(floor_mult sd_b)`` and the
     ceiling center ``2 log(ceiling_mult sd_b)``, where ``sd_b`` is the sample
     standard deviation of band b in ``y`` (with the pooled scatter as a fallback
     for bands with fewer than 2 points). The penalty is flat between them.

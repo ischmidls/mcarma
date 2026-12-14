@@ -38,10 +38,11 @@ Fluxes come out in microjansky.
 
 The flux error is the delta-method error, \(\sigma_f = |df/dm|\,\sigma_m\).
 For a Pogson magnitude that is \(\sigma_f = 0.921\, f\, \sigma_m\). This is our
-choice, not a survey prescription. It is accurate when \(\sigma_m\) is small. If
-the magnitude error is Gaussian, the flux error is lognormal, with skewness
-about 0.28 at \(\sigma_m = 0.1\) mag (our calculation). If you know the noise-free magnitude (for example in a simulation),
-pass it as `m_ref` so the error does not depend on the noise draw.
+choice, and it is accurate when \(\sigma_m\) is small. If the magnitude error
+is Gaussian, the flux error is lognormal, with skewness about 0.28 at
+\(\sigma_m = 0.1\) mag (our calculation). If you know the noise-free magnitude
+(for example in a simulation), pass it as `m_ref` so the error does not depend
+on the noise draw.
 
 The lower-level functions are in [`mcarma.photometry`](../api/data.md):
 `mag_to_flux`, `flux_to_mag`, `normalize_bands`, `rescale_sigma` and

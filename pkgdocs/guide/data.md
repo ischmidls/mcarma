@@ -1,6 +1,7 @@
 # Your data
 
-mcarma works on a list of scalar measurements. Each one has four numbers:
+The `mcarma` package works on a list of scalar measurements. Each one has
+four numbers:
 
 | array | shape | meaning |
 | --- | --- | --- |
@@ -22,7 +23,8 @@ from mcarma import ObservationData
 data = ObservationData(t_obs=t, y_obs=y, band=band, R=err**2, d=5)
 ```
 
-Sort the rows by time first: the constructor assumes it.
+Sort the rows by time first; the constructor raises a `ValueError` if the
+times decrease anywhere.
 `ObservationData.from_magnitudes` sorts for you and converts to flux on the way
 ([Magnitudes or flux](units.md)).
 
@@ -36,7 +38,7 @@ band means come back in `res["mu"]` on the scale of `y_obs`.
 
 ## Cleaning
 
-mcarma does not filter anything. Before fitting, drop:
+The package does not filter anything. Before fitting, drop:
 
 - survey sentinel values (SDSS uses -99.99 for a missing magnitude),
 - points with zero, negative or sentinel errors,

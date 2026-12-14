@@ -28,7 +28,8 @@ class ObservationData:
     Parameters
     ----------
     t_obs : array_like of float, shape (n,)
-        Observation times, sorted (e.g. MJD).
+        Observation times (e.g. MJD), sorted nondecreasing; a ValueError is
+        raised otherwise. Equal times (several bands at one epoch) are fine.
     y_obs : array_like of float, shape (n,)
         Observed values (magnitudes or fluxes, not centered).
     band : array_like of int, shape (n,)
@@ -63,6 +64,10 @@ class ObservationData:
         self.band  = np.asarray(band,  dtype=int)
         self.d     = d
         self.n     = len(t_obs)
+        if np.any(np.diff(self.t_obs) < 0):
+            raise ValueError(
+                "t_obs must be sorted in time (nondecreasing); sort all four "
+                "arrays with np.argsort(t_obs, kind='stable') first")
 
         self.R_list = [np.array([[r]]) for r in R]
 
