@@ -39,10 +39,26 @@ DIAG_LOAD_LAMBDA = 0.05
 
 
 def stage1_priors(y, band, d):
-    """The stage-1 penalty weights for one data set.
+    """
+    Stage-1 penalty keyword arguments for one data set.
 
-    The driving-variance box is built from each band's scatter: floor at
-    (1e-4 sd_b)^2, ceiling at (10 sd_b)^2. The other weights are fixed.
+    The driving-variance soft box is built from each band's scatter: floor at
+    ``(1e-4 sd_b)^2``, ceiling at ``(10 sd_b)^2``. The band and damping
+    weights are fixed; diagonal loading is set separately.
+
+    Parameters
+    ----------
+    y : ndarray of shape (n,)
+        Centered observations.
+    band : ndarray of int, shape (n,)
+        Band index of each observation.
+    d : int
+        Number of bands.
+
+    Returns
+    -------
+    dict
+        Keyword arguments for ``mcarma.fit.fit``.
     """
     kw = sigma_softbox(y, band, d, SIGMA_LAMBDA, SIGMA_CEILING_MULT,
                        onesided=True, floor_mult=SIGMA_FLOOR_MULT)
@@ -105,6 +121,8 @@ def fit(data, p, q=0, *, seed=0, n_restarts=6, n_restarts_perband=4,
         Stage-1 restarts for the joint fit and for each per-band warm-start fit.
     use_jax_grad : bool
         Use the JAX analytic gradient where the order supports it.
+    maxiter : int
+        Iteration limit of each local optimization in both stages.
     warm : bool
         Start stage 1 from independent per-band fits.
     slopes : ndarray (d,) or None

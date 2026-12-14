@@ -111,8 +111,49 @@ from .jax_transitions import precompute_transitions_jax
 def smooth(t_obs, y_obs, F, G, H, V, C_list, R_list, mu,
            t_eval=None, bands_eval=None, lambda_max_real=None):
     """
-    Rauch-Tung-Striebel smoother for MCARMA.  See module docstring for
-    full parameter / return documentation.
+    Rauch-Tung-Striebel smoother for an MCARMA state-space model.
+
+    Parameters
+    ----------
+    t_obs : ndarray of shape (n,)
+        Observation times.
+    y_obs : ndarray of shape (n,)
+        Observed values (not centered).
+    F : ndarray of shape (dp, dp)
+        Drift matrix.
+    G : ndarray of shape (dp, d)
+        Input matrix.
+    H : ndarray of shape (d, dp)
+        Observation matrix.
+    V : ndarray of shape (d, d)
+        Covariance of the Wiener drivers.
+    C_list : list of ndarray
+        n band-selector rows, each shape (1, d).
+    R_list : list of ndarray
+        n measurement-noise variances, each shape (1, 1).
+    mu : ndarray of shape (d, 1)
+        Per-band mean.
+    t_eval : ndarray of shape (m,), optional
+        Extra times at which to evaluate the smoothed process. They may lie
+        outside the observed span (forecasts). None returns values at
+        ``t_obs`` only.
+    bands_eval : ndarray of int, shape (m,), optional
+        Band of each ``t_eval`` point. Defaults to band 0.
+    lambda_max_real : float, optional
+        Largest real part of the eigenvalues of F, if already computed.
+
+    Returns
+    -------
+    dict or None
+        None if the forward filter diverges. Otherwise a dict with
+
+        - ``t_obs``: the input times.
+        - ``yhat_smooth``: smoothed mean of the latent light curve at ``t_obs``.
+        - ``std_state``: its standard deviation from the state uncertainty.
+        - ``std_smooth``: the same plus the measurement noise ``R_k``.
+        - ``residuals``: ``y_obs - yhat_smooth``.
+        - ``t_eval``, ``yhat_eval``, ``std_eval``: the same at ``t_eval``, when
+          given.
     """
     n_obs     = len(t_obs)
     state_dim = F.shape[0]

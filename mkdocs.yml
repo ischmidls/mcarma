@@ -43,6 +43,8 @@ plugins:
           paths: [.]
           options:
             docstring_style: numpy
+            docstring_section_style: list
+            merge_init_into_class: true
             show_source: true
             show_root_heading: true
             show_root_full_path: false

@@ -69,18 +69,18 @@ def mag_to_flux(mag, mag_err=None, *, system="pogson", band=None,
 
     Parameters
     ----------
-    mag : array_like, shape (n,)
+    mag : array_like of shape (n,)
         Magnitudes.
-    mag_err : array_like, shape (n,), optional
+    mag_err : array_like of shape (n,), optional
         One-sigma magnitude errors. If omitted, only the flux is returned.
-    system : {"pogson", "sdss_asinh"}
+    system : Literal["pogson", "sdss_asinh"]
         Magnitude system of ``mag`` (see the module docstring).
     band : array_like of int, shape (n,), optional
         Band index of each magnitude. Required for ``"sdss_asinh"``.
     band_names : sequence of str, optional
         Filter name of each band index, e.g. ``"ugriz"`` or ``["g", "r", "i"]``
         after dropping u. Required for ``"sdss_asinh"``.
-    m_ref : array_like, shape (n,), optional
+    m_ref : array_like of shape (n,), optional
         Magnitudes at which the derivative ``df/dm`` is evaluated for the error.
         Defaults to ``mag``. Pass a noise-free model magnitude when you have one
         (for example a simulated truth), so the error does not depend on the
@@ -91,9 +91,9 @@ def mag_to_flux(mag, mag_err=None, *, system="pogson", band=None,
 
     Returns
     -------
-    flux : ndarray, shape (n,)
+    flux : ndarray of shape (n,)
         Flux density in the unit of ``zeropoint`` (microjansky by default).
-    flux_err : ndarray, shape (n,)
+    flux_err : ndarray of shape (n,)
         Delta-method flux error ``|df/dm| * mag_err``. Only returned when
         ``mag_err`` is given.
     """
@@ -116,10 +116,31 @@ def mag_to_flux(mag, mag_err=None, *, system="pogson", band=None,
 
 def flux_to_mag(flux, *, system="pogson", band=None, band_names=None,
                 zeropoint=AB_ZEROPOINT_UJY):
-    """Inverse of `mag_to_flux` for the flux itself (no error).
+    """
+    Convert flux to magnitude, the inverse of ``mag_to_flux`` (no errors).
 
-    Pogson magnitudes are NaN for non-positive flux; asinh magnitudes are
+    Pogson magnitudes are NaN for flux at or below 0; asinh magnitudes are
     defined for any flux.
+
+    Parameters
+    ----------
+    flux : array_like of shape (n,)
+        Fluxes, in the unit of ``zeropoint``.
+    system : Literal["pogson", "sdss_asinh"], default "pogson"
+        Magnitude system to return.
+    band : array_like of int, shape (n,), optional
+        Band index of each flux. Required for ``"sdss_asinh"``.
+    band_names : sequence of str, optional
+        Filter name of each band index, e.g. ``"ugriz"``. Required for
+        ``"sdss_asinh"``.
+    zeropoint : float
+        Flux of a zero-magnitude source. The default is the AB zero point in
+        microjansky.
+
+    Returns
+    -------
+    ndarray of shape (n,)
+        Magnitudes.
     """
     x = np.asarray(flux, dtype=float) / zeropoint
     if system == "pogson":
@@ -136,9 +157,9 @@ def normalize_bands(y, R, band, d=None):
 
     Parameters
     ----------
-    y : array_like, shape (n,)
+    y : array_like of shape (n,)
         Fluxes (or any positive-mean series).
-    R : array_like, shape (n,)
+    R : array_like of shape (n,)
         Measurement-error VARIANCES of ``y``.
     band : array_like of int, shape (n,)
         Band index of each observation.
@@ -147,11 +168,11 @@ def normalize_bands(y, R, band, d=None):
 
     Returns
     -------
-    y_norm : ndarray, shape (n,)
+    y_norm : ndarray of shape (n,)
         ``y / scale[band]``.
-    R_norm : ndarray, shape (n,)
+    R_norm : ndarray of shape (n,)
         ``R / scale[band]**2``.
-    scale : ndarray, shape (d,)
+    scale : ndarray of shape (d,)
         Mean of ``y`` in each band (NaN for a band with no observations).
 
     Notes
@@ -182,20 +203,46 @@ def normalize_bands(y, R, band, d=None):
 
 
 def rescale_sigma(Sigma, scale):
-    """Driving covariance fitted on normalized data, back in flux units.
+    """
+    Driving covariance fitted on normalized data, back in flux units.
 
-    ``Sigma_flux = S Sigma S`` with ``S = diag(scale)``; ``scale`` is the third
-    output of `normalize_bands`.
+    ``Sigma_flux = S Sigma S`` with ``S = diag(scale)``.
+
+    Parameters
+    ----------
+    Sigma : ndarray of shape (d, d)
+        Driving covariance fitted on the normalized data.
+    scale : array_like of shape (d,)
+        Per-band divisor, the third output of ``normalize_bands``.
+
+    Returns
+    -------
+    ndarray of shape (d, d)
+        Driving covariance in flux units.
     """
     s = np.asarray(scale, dtype=float)
     return np.asarray(Sigma, dtype=float) * np.outer(s, s)
 
 
 def loglik_offset(band, scale):
-    """Constant to subtract from a normalized-scale log-likelihood.
+    """
+    Constant that converts a normalized-scale log-likelihood to flux units.
 
-    ``loglik_flux = loglik_normalized - loglik_offset(band, scale)``, where
-    ``loglik_offset = sum_b n_b log(scale_b)``.
+    ``loglik_flux = loglik_normalized - loglik_offset(band, scale)``, with
+    ``loglik_offset = sum_b n_b log(scale_b)``, where ``n_b`` is the number of
+    observations in band b.
+
+    Parameters
+    ----------
+    band : array_like of int, shape (n,)
+        Band index of each observation.
+    scale : array_like of shape (d,)
+        Per-band divisor, the third output of ``normalize_bands``.
+
+    Returns
+    -------
+    float
+        The offset.
     """
     band = np.asarray(band, dtype=int)
     return float(np.sum(np.log(np.asarray(scale, dtype=float)[band])))

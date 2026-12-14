@@ -21,14 +21,47 @@ _log = logging.getLogger(__name__)
 # AICc and parameter count
 # ---------------------------------------------------------------------------
 def count_params(d: int, p: int, q: int) -> int:
-    """Number of free parameters in a d‑dimensional MCARMA(p,q) model."""
+    """
+    Number of free parameters of a d-band MCARMA(p, q) model.
+
+    ``d p + d q + d (d + 1) / 2 + d``: AR, MA, Cholesky of Sigma and means.
+
+    Parameters
+    ----------
+    d : int
+        Number of bands.
+    p : int
+        AR order.
+    q : int
+        MA order.
+
+    Returns
+    -------
+    int
+        Parameter count.
+    """
     return d * p + d * q + d * (d + 1) // 2 + d
 
 
 def compute_aicc(log_lik: float, k: int, n_obs: int) -> float:
     """
-    Akaike Information Criterion with correction for small samples.
-    Returns inf if n_obs - k - 1 <= 0.
+    Small-sample corrected AIC.
+
+    ``AICc = -2 log_lik + 2 k + 2 k (k + 1) / (n_obs - k - 1)``.
+
+    Parameters
+    ----------
+    log_lik : float
+        Maximized log-likelihood (without any penalty).
+    k : int
+        Number of free parameters (``count_params``).
+    n_obs : int
+        Number of observations.
+
+    Returns
+    -------
+    float
+        AICc, or inf when ``n_obs - k - 1 <= 0``.
     """
     denom = n_obs - k - 1
     if denom <= 0:
@@ -48,16 +81,41 @@ def build_perband_warm_theta(
     ma_above_ar: bool = False,
 ) -> Optional[np.ndarray]:
     """
-    Fit CARMA(p,q) independently per band (d=1) and assemble a joint warm‑start theta.
+    Warm start for a joint fit, from independent single-band fits.
 
-    Returns None if more than d//2 bands fail.
+    Fits CARMA(p, q) to each band alone and stacks the results into a d-band
+    theta. Off-diagonal Cholesky entries start at 0.
 
-    slopes : ndarray (d,) or None, default None
-        Per-band slopes of a known/fixed deterministic linear trend in
-        observation time. When given, each per-band fit models its own slope
-        ``slopes[b]`` inside the likelihood (forwarded to `fit`), keeping the
-        warm start consistent with a joint fit that also models the trend.
-        When None, no trend is modelled (default).
+    Parameters
+    ----------
+    t : ndarray of shape (n,)
+        Observation times.
+    y : ndarray of shape (n,)
+        Observed values.
+    band : ndarray of int, shape (n,)
+        Band index of each observation.
+    R : ndarray of shape (n,)
+        Measurement-noise variance of each observation.
+    d : int
+        Number of bands.
+    p : int
+        AR order.
+    q : int
+        MA order.
+    n_restarts : int, default 4
+        Restarts of each single-band fit.
+    seed : int, optional
+        Seed for the single-band fits.
+    slopes : ndarray of shape (d,), optional
+        Per-band slopes of a known linear trend, modeled inside each
+        single-band fit. None means no trend.
+    ma_above_ar : bool, default False
+        Start each MA zero above the AR pole frequency.
+
+    Returns
+    -------
+    ndarray or None
+        The joint theta, or None if more than ``d // 2`` bands failed.
     """
     from mcarma.fit import fit
 
@@ -133,18 +191,34 @@ def build_higher_order_warm_theta(
     ma_above_ar: bool = False,
 ) -> np.ndarray:
     """
-    Construct a warm‑start theta for MCARMA(p, q_higher) from a fitted
-    MCARMA(p, q_lower) parameter vector (q_higher > q_lower, same p).
+    Warm start for MCARMA(p, q_higher) from a fitted MCARMA(p, q_lower).
 
-    The AR block (d*p), Cholesky block (d(d+1)/2) and mu block (d) are copied
-    verbatim from the lower‑order fit. For the MA block, each band keeps its
-    ``q_lower`` fitted coefficients and gains ``q_higher - q_lower`` fresh
-    coefficients drawn from a random initialisation (whose MA roots are placed
-    near the AR roots via the eta parameterisation in ``prepare_initial_params``).
+    The AR, Cholesky and mean blocks are copied from the lower-order fit. Each
+    band keeps its ``q_lower`` MA coefficients and gets ``q_higher - q_lower``
+    new ones from a random start, with the new MA roots placed near the AR
+    roots. This is how the (2,1) fit starts from a converged (2,0) fit.
 
-    This is what enables, e.g., warm‑starting the (2,1) fit from a converged
-    (2,0) fit: the AR/covariance structure is inherited and only the new MA
-    factor is initialised afresh.
+    Parameters
+    ----------
+    theta_lower : ndarray
+        Fitted theta of the MCARMA(p, q_lower) model.
+    data : ObservationData
+        The light curve.
+    p : int
+        AR order (the same for both models).
+    q_lower : int
+        MA order of ``theta_lower``.
+    q_higher : int
+        MA order of the warm start; larger than ``q_lower``.
+    rng : numpy.random.Generator, optional
+        Random generator for the new MA coefficients.
+    ma_above_ar : bool, default False
+        Start each new MA zero above the AR pole frequency.
+
+    Returns
+    -------
+    ndarray
+        Theta of length ``count_params(d, p, q_higher)``.
     """
     from mcarma.fit import prepare_initial_params_safe
 

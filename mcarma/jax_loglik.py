@@ -157,15 +157,63 @@ def build_objective(data, p, q, slopes=None,
                     ar_damping_lambda=None, corr_ridge_lambda=0.0,
                     diag_load_lambda=0.0,
                     with_scores=False):
-    """Build a jitted JAX ``theta -> (neg_loglik+penalties)`` and its grad.
+    """
+    Build the jitted JAX penalized negative log-likelihood and its derivatives.
 
-    Returns ``(value_fn, value_and_grad_fn, hessian_fn)`` where each takes a
-    single ``theta`` array (length n_ar+n_ma+n_chol+d) and returns jax scalars /
-    arrays. Use ``scipy_objective`` for a numpy ``(float, ndarray)`` callable.
+    Parameters
+    ----------
+    data : ObservationData
+        The light curve to fit.
+    p : int
+        AR order.
+    q : int
+        MA order.
+    slopes : ndarray of shape (d,), optional
+        Per-band slopes of a known linear trend. None means no trend.
+    chol_ridge_lambda : float, default 0.0
+        Strength of the prior on the Cholesky log-variances ``log Sigma_bb``.
+        0 turns it off.
+    chol_ridge_center : float or array_like of shape (d,), default 0.0
+        Center of that prior (the floor of the soft box), in ``log Sigma_bb``.
+    ar_band_lambda : float, optional
+        Strength of the soft prior that keeps the AR root frequencies inside
+        the band the cadence can observe. If both band lambdas are None, a
+        near-hard hinge (scale 1e8) is used instead.
+    ma_band_lambda : float, optional
+        The same for the MA root frequencies.
+    chol_ridge_onesided : bool, default False
+        Penalize only ``log Sigma_bb`` below the center (a soft floor) instead
+        of a symmetric Gaussian.
+    chol_ridge_center_hi : array_like of shape (d,), optional
+        Upper center that turns the one-sided floor into a two-sided soft box.
+    ar_damping_lambda : float, optional
+        Strength of a one-sided floor on the damping ``|Re lambda_k|`` of the
+        AR poles. None or 0 turns it off.
+    corr_ridge_lambda : float, default 0.0
+        Ridge that shrinks the off-diagonal correlations of Sigma toward 0.
+    diag_load_lambda : float, default 0.0
+        Inside the likelihood, Sigma is replaced by
+        ``Sigma + diag_load_lambda * mean(diag Sigma) * I``.
+    with_scores : bool, default False
+        Also return the per-observation log-likelihood function, which the GIC
+        uses.
 
-    With ``with_scores=True`` a fourth element is appended, a jitted
-    ``ll_vec_fn(theta) -> (n_obs,)`` returning the per-observation
-    log-likelihood contributions (no penalty), for the GIC score matrix.
+    Returns
+    -------
+    value_fn : callable
+        ``theta -> objective`` (a JAX scalar).
+    value_and_grad_fn : callable
+        ``theta -> (objective, gradient)``.
+    hessian_fn : callable
+        ``theta -> Hessian`` of the objective.
+    ll_vec_fn : callable
+        ``theta -> (n_obs,)`` per-observation log-likelihood without the
+        penalty. Only with ``with_scores=True``.
+
+    Notes
+    -----
+    Each function takes one theta of length ``n_ar + n_ma + n_chol + d``. Use
+    ``make_scipy_objective`` for a numpy callable that scipy can minimize.
     """
     if not supports(p, q):
         raise NotImplementedError(f"jax_loglik supports p in (1,2), q in (0,1); got ({p},{q})")
@@ -423,13 +471,33 @@ def build_objective(data, p, q, slopes=None,
 
 
 def make_scipy_objective(data, p, q, slopes=None, sanitize_value=1e10, **prior):
-    """Return a numpy ``f(theta, *ignored) -> (float, ndarray)`` for scipy.
+    """
+    Numpy ``f(theta) -> (value, gradient)`` for ``scipy.optimize.minimize``.
 
-    Compatible with ``scipy.optimize.minimize(..., jac=True)``. Non-finite
-    values/gradients (theta wandered into an unstable / degenerate region) are
-    mapped to ``(sanitize_value, zeros)`` so the optimiser rejects the step,
-    mirroring ``fit.neg_loglik``'s 1e10 sentinel. Extra positional ``*ignored``
-    lets scipy pass its usual ``args`` tuple harmlessly.
+    Use with ``jac=True``. Where the value or gradient is not finite (theta in an
+    unstable or degenerate region) it returns ``(sanitize_value, zeros)``, so the
+    optimizer rejects the step. Extra positional arguments are ignored, so scipy
+    can pass its ``args`` tuple.
+
+    Parameters
+    ----------
+    data : ObservationData
+        The light curve to fit.
+    p : int
+        AR order.
+    q : int
+        MA order.
+    slopes : ndarray of shape (d,), optional
+        Per-band slopes of a known linear trend. None means no trend.
+    sanitize_value : float, default 1e10
+        Objective value returned where the objective is not finite.
+    **prior
+        Penalty keyword arguments of ``build_objective``.
+
+    Returns
+    -------
+    callable
+        ``f(theta, *ignored) -> (float, ndarray)``.
     """
     _, vg, _ = build_objective(data, p, q, slopes=slopes, **prior)
     n_theta = p * data.d + q * data.d + data.d * (data.d + 1) // 2 + data.d
@@ -463,17 +531,34 @@ def make_scipy_hessian(data, p, q, slopes=None, **prior):
 
 
 def make_scipy_hessian_hvp(data, p, q, slopes=None, **prior):
-    """Memory-safe analytic Hessian via a Hessian-vector-product loop.
+    """
+    Exact Hessian of the penalized objective, one column at a time.
 
-    Same exact penalized-objective Hessian as ``make_scipy_hessian``, but built
-    column-by-column with ``jax.jvp`` of the gradient (one tangent at a time)
-    instead of the vectorized ``jacfwd(jacrev)``, which materializes all n_theta
-    tangents through the long Kalman scan at once and OOMs at study scale. This
-    is O(n_theta) forward-over-reverse passes, each as memory-light as one
-    gradient, and replaces the O(n_theta^2) central-FD ``approx_hessian`` (~660s
-    for a 35-param fit) with a handful of seconds -- exact, no step-size error.
-    Returns a numpy ``(n, n)`` symmetrised Hessian; non-finite -> zeros so the
-    caller's pinv/PD guard handles it.
+    Builds the Hessian column by column with ``jax.jvp`` of the gradient
+    (Hessian-vector products). The vectorized ``jacfwd(jacrev)`` version runs
+    out of memory on long light curves; this one uses about as much memory as
+    one gradient and takes seconds, against about 660 s for a central finite
+    difference Hessian of a 35-parameter fit.
+
+    Parameters
+    ----------
+    data : ObservationData
+        The light curve that was fitted.
+    p : int
+        AR order.
+    q : int
+        MA order.
+    slopes : ndarray of shape (d,), optional
+        Per-band slopes of a known linear trend. None means no trend.
+    **prior
+        Penalty keyword arguments of ``build_objective``.
+
+    Returns
+    -------
+    callable
+        ``f(theta, *ignored) -> ndarray`` of shape (n_theta, n_theta), the
+        symmetrized Hessian. Non-finite entries give a zero matrix, so the
+        caller's positive-definiteness check catches it.
     """
     value_fn_j, _, _ = build_objective(data, p, q, slopes=slopes, **prior)
     grad_fn = jax.grad(value_fn_j)

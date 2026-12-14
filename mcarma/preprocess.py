@@ -9,15 +9,24 @@ import numpy as np
 
 def center_bands(t: np.ndarray, y: np.ndarray, band: np.ndarray) -> np.ndarray:
     """
-    Subtract per-band empirical mean (no polynomial trend removal).
+    Subtract each band's sample mean (no trend removal).
 
-    Iterates over the bands ACTUALLY PRESENT in ``band`` (np.unique) rather than a
-    hardcoded ``range(N_BANDS)``: N_BANDS=5 (real-data ugriz) silently skipped band
-    5 of the 6-band (ugrizy, D=6) simulation study, leaving the 'y' band at its raw
-    mean (~19) while the others were centred to ~0. That broke the cross-band
-    coherence the (2,1) MA detectability relies on (1/6 bands carrying a ~19 offset
-    into build_perband_warm_theta) and tanked any mu=0 truth evaluation. np.unique
-    is correct for both 5- and 6-band data.
+    Loops over the bands present in ``band`` (``np.unique``), so it works for
+    any number of bands.
+
+    Parameters
+    ----------
+    t : ndarray of shape (n,)
+        Observation times (not used; kept for call compatibility).
+    y : ndarray of shape (n,)
+        Observed values.
+    band : ndarray of int, shape (n,)
+        Band index of each observation.
+
+    Returns
+    -------
+    ndarray of shape (n,)
+        ``y`` with each band's mean subtracted.
     """
     y_out = y.copy()
     for b in np.unique(band):

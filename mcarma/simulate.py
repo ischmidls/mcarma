@@ -33,19 +33,21 @@ from .observation import ObservationData
 @dataclass
 class SimResult:
     """
-    Container returned by simulate().
+    Container returned by ``simulate``.
 
     Attributes
     ----------
-    data       : ObservationData
-        Simulated observations (y_obs replaced by draws from the model).
-        t_obs, band, and R are identical to the input template.
-    theta_true : np.ndarray
-        The exact flat parameter vector [AR as | MA bs | Chol | mu]
-        used to generate data.  Storing this here avoids any reconstruction
-        ambiguity (e.g. sign flips in Cholesky L).
-    p : int   AR order used for generation.
-    q : int   MA order used for generation.
+    data : ObservationData
+        Simulated observations. ``t_obs``, ``band`` and ``R`` are those of the
+        input template; ``y_obs`` holds the draws.
+    theta_true : ndarray
+        The parameter vector ``[AR | MA | Cholesky | mu]`` that generated the
+        data, stored so the truth needs no reconstruction (the sign of a
+        Cholesky factor is not unique).
+    p : int
+        AR order used for generation.
+    q : int
+        MA order used for generation.
     """
     data:        ObservationData
     theta_true:  np.ndarray
@@ -55,48 +57,44 @@ class SimResult:
 
 def simulate(theta, data, p, q, initial_state="stationary", seed=None):
     """
-    Simulate an MCARMA(p, q) process at the observation times and band
-    assignments given in data, using the parameters in theta.
+    Simulate an MCARMA(p, q) light curve at the times and bands of ``data``.
 
-    The simulation uses exact discrete-time transitions via the Van Loan
-    matrix exponential, so it handles irregular observation times correctly.
-    The initial state is drawn from the stationary distribution by default.
+    Uses exact discrete-time transitions, so irregular times are handled
+    exactly.
 
-    Model
-    -----
+    Model:
+
         dZ(t) = F Z(t) dt + G dB(t),   Cov(dB) = Sigma dt
         Y_k   = C_k (mu + H Z_k) + eps_k,   eps_k ~ N(0, R_k)
 
     Parameters
     ----------
-    theta : np.ndarray
-        Flat parameter vector [AR as | MA bs | Cholesky | mu],
-        as produced by fit() or pack_params_jones() + mu concatenation.
-    data  : ObservationData
-        Provides t_obs (observation times), band (band indices), R_list
-        (observation noise variances), d and n. y_obs is ignored — the
-        simulated values replace it.
-    p     : int, AR order
-    q     : int, MA order
+    theta : ndarray
+        Parameter vector ``[AR | MA | Cholesky | mu]``, as ``fit`` returns it.
+    data : ObservationData
+        Template that supplies the times, bands, measurement variances and d.
+        Its ``y_obs`` is ignored.
+    p : int
+        AR order.
+    q : int
+        MA order.
+    initial_state : Literal["stationary", "zero"] or ndarray, default "stationary"
+        Starting state: a draw from the stationary distribution, the zero
+        vector, or a given state vector of length d p.
+    seed : int or numpy.random.Generator, optional
+        Seed for every random draw (initial state, process noise, measurement
+        noise). The same seed gives the same light curve; None draws a new one.
 
     Returns
     -------
     SimResult
-        .data        : ObservationData with simulated y_obs
-        .theta_true  : copy of theta (the exact generating parameters)
-        .p, .q       : model orders
+        The simulated data, the generating theta and the orders.
 
     Notes
     -----
-    Every random draw goes through the local Generator built from `seed`: the
-    stationary initial state, the per-epoch process-noise increment, and the
-    measurement noise. Passing the same seed reproduces the light curve exactly.
-    Passing seed=None draws a fresh trajectory.
-
-    Before 2026-08-24 the process-noise increment came from the global legacy
-    stream instead, so the seed governed only the endpoints and repeated calls
-    returned different trajectories. Data generated before that date is not
-    reproducible from its recorded seed.
+    Before 2026-08-24 the process noise came from numpy's global stream, so the
+    seed did not fix the trajectory. Data generated before that date cannot be
+    reproduced from its recorded seed.
     """
     d = data.d
     n = data.n
@@ -195,22 +193,31 @@ def mcarma_psd(F, G, H, Sigma, freqs):
     """
     Matrix-valued power spectral density of an MCARMA(p, q) process.
 
-    Implements the state-space form of the paper's Eq. (PSD):
+    Evaluates the state-space form
 
-        P(ω) = H (iωI − F)⁻¹ G Σ Gᵀ [(iωI − F)⁻¹]ᴴ Hᵀ / (2π)
+        P(omega) = H (i omega I - F)^-1 G Sigma G^T [(i omega I - F)^-1]^H H^T / (2 pi)
+
+    at ``omega = 2 pi f`` for each frequency ``f`` in ``freqs``.
 
     Parameters
     ----------
-    F      : (kp, kp)   state transition matrix
-    G      : (kp, k)    noise input matrix
-    H      : (k,  kp)   observation matrix
-    Sigma  : (k,  k)    innovation covariance  (= V in the paper)
-    freqs  : (m,)       frequencies in cycles/unit-time (NOT angular)
+    F : ndarray of shape (kp, kp)
+        Drift matrix of the state equation, e.g. ``fit(...)["F"]``.
+    G : ndarray of shape (kp, k)
+        Input matrix that maps the k Wiener drivers into the state.
+    H : ndarray of shape (k, kp)
+        Observation matrix (carries the MA coefficients).
+    Sigma : ndarray of shape (k, k)
+        Covariance of the Wiener drivers, e.g. ``fit(...)["Sigma"]``.
+    freqs : array_like of shape (m,)
+        Frequencies in cycles per unit time (cycles per day for MJD times),
+        not angular frequency.
 
     Returns
     -------
-    psd : ndarray, shape (m, k, k)
-        Real part of the PSD matrix at each frequency.
+    ndarray of shape (m, k, k)
+        Real part of the PSD matrix at each frequency. The diagonal holds each
+        band's PSD; the off-diagonal entries are the cross-spectra.
     """
     state_dim = F.shape[0]
     k         = H.shape[0]

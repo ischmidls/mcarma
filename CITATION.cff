@@ -1,5 +1,5 @@
 cff-version: 1.2.0
-message: "If you use this software, please cite both the software and the paper below."
+message: "If you use this software, please cite both the software and the papers below."
 title: "mcarma: multivariate continuous-time ARMA modeling of astronomical multi-band light curves"
 version: "0.2.0"
 license: Apache-2.0
@@ -7,6 +7,7 @@ type: software
 authors:
   - family-names: Schmidlkofer
     given-names: Izak
+    orcid: "https://orcid.org/0000-0002-0585-182X"
     affiliation: "Department of Statistics, Oregon State University"
     email: schmidiz@oregonstate.edu
   - family-names: Hu
@@ -23,20 +24,37 @@ authors:
     orcid: "https://orcid.org/0000-0003-0334-8742"
     affiliation: "Department of Statistics, Pennsylvania State University"
     email: tak@psu.edu
-# TODO before submission: fill in journal, year, volume, pages and DOI once the
-# companion papers are accepted, and add a software DOI (Zenodo) here.
+# TODO: add the arXiv IDs (and the journal details once accepted) for both
+# companion papers, and the software DOI (Zenodo).
 preferred-citation:
   type: article
-  title: "Multivariate continuous-time autoregressive moving average modeling of astronomical multi-band time series"
+  title: "Beyond the Damped Random Walk: Multiband AGN Variability from SDSS to Rubin LSST"
   authors:
     - family-names: Schmidlkofer
       given-names: Izak
     - family-names: Hu
       given-names: Zhirui
-    - family-names: Shi
-      given-names: Lishan
     - family-names: Yu
       given-names: Weixiang
     - family-names: Tak
       given-names: Hyungsuk
+  journal: "The Astrophysical Journal"
+  status: submitted
+  notes: "arXiv preprint forthcoming"
   year: 2026
+references:
+  - type: article
+    title: "Structured Multivariate CARMA Processes: Inference, Computation, and Identifiability"
+    authors:
+      - family-names: Schmidlkofer
+        given-names: Izak
+      - family-names: Hu
+        given-names: Zhirui
+      - family-names: Shi
+        given-names: Lishan
+      - family-names: Yu
+        given-names: Weixiang
+      - family-names: Tak
+        given-names: Hyungsuk
+    notes: "arXiv preprint forthcoming"
+    year: 2026

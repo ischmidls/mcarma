@@ -36,27 +36,34 @@ from .parameters import expand_jones_to_coeffs
 
 def unpack_params_jones(theta, d, p, q):
     """
-    Unpack flat theta vector into Jones AR/MA factor lists and Sigma.
+    Unpack the CARMA part of theta into Jones factors and Sigma.
 
-    AR/MA Jones factor coefficients are stored as their logarithms in theta.
-    exp() is applied here to recover the raw positive coefficients before
-    building factor tuples.  The Cholesky diagonal is similarly stored as
-    log(L_ii^2) and scaled by 0.5 after exp() here; off-diagonal entries are stored raw.
+    AR and MA factor coefficients are stored as logarithms and are
+    exponentiated here. The Cholesky diagonal is stored as ``log L_ii^2``; the
+    off-diagonal entries are stored raw.
 
     Parameters
     ----------
-    theta : np.ndarray
-        Flat vector [log-AR | log-MA | Chol entries]
-        (mu is NOT part of theta_carma; caller strips it before passing)
-    d : int, number of bands
-    p : int, AR order
-    q : int, MA order
+    theta : ndarray
+        ``[log-AR (d p) | log-MA (d q) | Cholesky (d (d + 1) / 2)]``. Strip the
+        trailing ``d`` mean entries before calling.
+    d : int
+        Number of bands.
+    p : int
+        AR order.
+    q : int
+        MA order.
 
     Returns
     -------
-    ar_factors : list[d] of list of a tuples  (raw positive values)
-    ma_factors : list[d] of list of b tuples   (raw positive values)
-    V          : (d, d) positive-definite latent driving covariance
+    ar_factors : list of length d
+        One list per band of Jones factor tuples with raw positive values: a
+        tuple ``(a,)`` is a linear factor ``(z + a)`` and ``(a1, a2)`` is a
+        quadratic factor ``(z^2 + a1 z + a2)``.
+    ma_factors : list of length d
+        The same for the MA polynomial (empty lists when q = 0).
+    V : ndarray of shape (d, d)
+        Positive definite covariance of the Wiener drivers.
     """
     idx = 0
     ar_factors = []
@@ -106,21 +113,27 @@ def unpack_params_jones(theta, d, p, q):
 
 def pack_params_jones(ar_factors, ma_factors, V):
     """
-    Pack AR/MA factor lists and V into a flat theta vector.
+    Pack Jones factors and Sigma into the CARMA part of theta.
 
-    AR/MA Jones factor coefficients are log-transformed before packing.
-    The Cholesky diagonal is stored as log(L_ii^2).  Off-diagonal entries
-    are stored raw.
+    The inverse of ``unpack_params_jones``: factor coefficients are stored as
+    logarithms, the Cholesky diagonal as ``log L_ii^2`` and the off-diagonal
+    entries raw.
 
     Parameters
     ----------
-    ar_factors : list[d] of list of a tuples  (raw positive values)
-    ma_factors : list[d] of list of b tuples   (raw positive values)
-    V          : (d, d) positive-definite latent driving covariance
+    ar_factors : list of length d
+        One list per band of Jones factor tuples with raw positive values: a
+        tuple ``(a,)`` is a linear factor ``(z + a)`` and ``(a1, a2)`` is a
+        quadratic factor ``(z^2 + a1 z + a2)``.
+    ma_factors : list of length d
+        The same for the MA polynomial.
+    V : ndarray of shape (d, d)
+        Positive definite covariance of the Wiener drivers.
 
     Returns
     -------
-    theta : np.ndarray  [log-AR | log-MA | Chol entries]
+    ndarray
+        ``[log-AR | log-MA | Cholesky]`` (no mean entries).
     """
     theta = []
 
@@ -148,25 +161,38 @@ def pack_params_jones(ar_factors, ma_factors, V):
 
 def build_state_space(ar_factors, ma_factors, V, d, p, q):
     """
-    Construct continuous-time state-space matrices (F, G, H, V)
-    from Jones AR/MA factor lists.
+    Continuous-time state-space matrices from Jones factors.
 
-    Operates on raw (already-exponentiated) factor tuples as produced by
-    unpack_params_jones().  Unchanged from previous version.
+    Builds the companion-form drift F, the input G and the observation matrix
+    H that carries the MA coefficients.
 
     Parameters
     ----------
-    ar_factors : list[d] of list of a tuples  (raw positive values)
-    ma_factors : list[d] of list of b tuples   (raw positive values)
-    V : (d, d)
-    d, p, q : int
+    ar_factors : list of length d
+        One list per band of Jones factor tuples with raw positive values: a
+        tuple ``(a,)`` is a linear factor ``(z + a)`` and ``(a1, a2)`` is a
+        quadratic factor ``(z^2 + a1 z + a2)``.
+    ma_factors : list of length d
+        The same for the MA polynomial.
+    V : ndarray of shape (d, d)
+        Covariance of the Wiener drivers, returned unchanged.
+    d : int
+        Number of bands.
+    p : int
+        AR order.
+    q : int
+        MA order.
 
     Returns
     -------
-    F : (d*p, d*p)
-    G : (d*p, d)
-    H : (d, d*p)
-    V : (d, d)
+    F : ndarray of shape (d p, d p)
+        Drift matrix.
+    G : ndarray of shape (d p, d)
+        Input matrix.
+    H : ndarray of shape (d, d p)
+        Observation matrix.
+    V : ndarray of shape (d, d)
+        The input ``V``.
     """
     ar_coefs = np.zeros((d, p))
     for b in range(d):

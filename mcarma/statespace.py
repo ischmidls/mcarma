@@ -168,29 +168,34 @@ from .optimizer_utils import project_pd
 def transition_and_noise(F, G, V, dt,
                          lambda_max_real=None, P_stationary=None):
     """
-    Compute exact discrete-time state transition Phi and integrated process
-    noise covariance Q via the stationary Lyapunov identity
-    Q = P0 - Phi P0 Phi^T (NOT the Van Loan block-matrix extraction, which
-    overflows at large gaps -- see the module docstring).
+    Exact discrete-time transition and process-noise covariance for one step.
 
-    Discretizes:
-        dZ = F Z dt + G dB,   Cov(dB) = V dt
+    Discretizes ``dZ = F Z dt + G dB`` with ``Cov(dB) = V dt`` over a step
+    ``dt``. ``Phi = expm(F dt)`` and ``Q = P0 - Phi P0 Phi^T``, where ``P0`` is
+    the stationary covariance. This avoids the Van Loan block exponential,
+    which overflows at large gaps.
 
     Parameters
     ----------
-    F : (n, n) drift matrix
-    G : (n, d) input matrix
-    V : (d, d) latent driving covariance
-    dt : float, time increment
-    lambda_max_real : float or None
-        Pre-computed max real part of eigenvalues of F.
-    P_stationary : (n, n) or None
-        Pre-computed stationary covariance, used when dt is very large.
+    F : ndarray of shape (n, n)
+        Drift matrix.
+    G : ndarray of shape (n, d)
+        Input matrix.
+    V : ndarray of shape (d, d)
+        Covariance of the Wiener drivers.
+    dt : float
+        Time step.
+    lambda_max_real : float, optional
+        Largest real part of the eigenvalues of F, if already computed.
+    P_stationary : ndarray of shape (n, n), optional
+        Stationary covariance, if already computed; used when ``dt`` is large.
 
     Returns
     -------
-    Phi : (n, n) state transition matrix
-    Q   : (n, n) integrated process noise covariance (symmetric PD)
+    Phi : ndarray of shape (n, n)
+        State transition matrix.
+    Q : ndarray of shape (n, n)
+        Integrated process-noise covariance (symmetric positive definite).
     """
     n = F.shape[0]
 
@@ -235,21 +240,25 @@ def transition_and_noise(F, G, V, dt,
 
 def stationary_cov(F, G, V, eps=1e-12):
     """
-    Compute the stationary state covariance P by solving the
-    continuous Lyapunov equation:
+    Stationary state covariance from the continuous Lyapunov equation.
 
-        F P + P F^T + G V G^T = 0
+    Solves ``F P + P F^T + G V G^T = 0`` for P.
 
     Parameters
     ----------
-    F : (n, n) stable drift matrix (all eigenvalues negative real part)
-    G : (n, d) input matrix
-    V : (d, d) latent driving covariance
-    eps : float, diagonal regularisation for numerical stability
+    F : ndarray of shape (n, n)
+        Stable drift matrix (all eigenvalues with negative real part).
+    G : ndarray of shape (n, d)
+        Input matrix.
+    V : ndarray of shape (d, d)
+        Covariance of the Wiener drivers.
+    eps : float, default 1e-12
+        Added to the diagonal for numerical stability.
 
     Returns
     -------
-    P : (n, n) stationary covariance (symmetric positive definite)
+    ndarray of shape (n, n)
+        Stationary covariance P (symmetric positive definite).
     """
     Qc = G @ V @ G.T
     P  = solve_continuous_lyapunov(F, -Qc)

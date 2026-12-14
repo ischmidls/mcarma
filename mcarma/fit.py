@@ -982,6 +982,18 @@ def neg_loglik(theta, data, p, q, slopes=None,
         an AR pole (the (2,1)->(1,0) redundancy). Both default to None/0 = off,
         added on top of whichever band prior is active.
 
+    ar_pool_lambda, ma_pool_lambda : float or None, default None
+        Partial pooling across bands: shrinks each band's log AR (or MA) root
+        frequencies, and for AR the damping ratios of quadratic factors, toward
+        their mean across bands. None or 0 turns it off.
+
+    corr_ridge_lambda : float, default 0.0
+        Ridge that shrinks the off-diagonal correlations of Sigma toward 0.
+
+    diag_load_lambda : float, default 0.0
+        Inside the likelihood, Sigma is replaced by
+        ``Sigma + diag_load_lambda * mean(diag Sigma) * I``.
+
     Returns
     -------
     float
@@ -1377,91 +1389,154 @@ def fit(data, p, q=0, n_restarts=20, method="BFGS",
         restart_score=None, restart_cond_max=None, restart_grad=None,
         restart_gtol_rel=1e-4, precondition=None):
     """
-    Fit MCARMA(p, q) by maximum likelihood with multiple random restarts.
+    Fit MCARMA(p, q) by penalized maximum likelihood with random restarts.
 
-    Uses unbounded BFGS locally (method="BFGS") for cleaner unconstrained
-    optimization in log-parameter space.
+    This is the single-stage fitter. ``mcarma.fit`` (the two-stage estimator the
+    papers use) calls it for both stages. Each restart runs a local optimizer in
+    the unconstrained log parameterization; the best restart wins.
 
-    slopes : ndarray (d,) or None, default None
-        Per-band slopes of a known/fixed deterministic linear trend in
-        observation time. When supplied, the trend ``slopes[band] * t`` is
-        modelled inside the likelihood (added to the predicted mean) rather
-        than being removed from the data beforehand. When None (default), no
-        trend is modelled and behaviour is unchanged. The value is forwarded
-        to `neg_loglik`/`kalman.loglik` and echoed back in the result dict.
+    Restarts from a warm start:
 
-    Warm start behaviour:
-      - Restart 1 uses warm_theta exactly (no jitter).
-      - Restarts 2 through n_restarts//2 add small Gaussian jitter
-        (scale=1e-3) around warm_theta to explore the local basin.
-      - Remaining restarts draw fully random initializations.
+    - restart 1 starts at ``warm_theta`` exactly;
+    - restarts 2 to ``n_restarts // 2`` add Gaussian jitter (sd 1e-3);
+    - the rest start from random draws;
+    - for p >= 2, damping-reset seeds (underdamped, and overdamped when asked)
+      are added.
 
-    precondition : {"curvature", None}, default None
-        Reparameterize the search as ``theta = scales * z`` before optimizing,
-        with ``scales`` built from the exact Hessian diagonal at the warm start
-        (see curvature_scales). Requires use_jax_grad, since the scales come
-        from the same penalized objective the search minimizes; silently falls
-        back to the raw search if the Hessian cannot be built. Default None
-        reproduces every fit run to date exactly. Nothing outside the search
-        changes: the returned theta, the acceptance test and the standard errors
-        are all mapped back into theta space before _record sees them.
-
+    Parameters
+    ----------
+    data : ObservationData
+        The light curve.
+    p : int
+        AR order.
+    q : int, default 0
+        MA order.
+    n_restarts : int, default 20
+        Number of restarts.
+    method : str, default "BFGS"
+        scipy local optimizer. ``"L-BFGS-B"`` adds box bounds.
+    warm_theta : ndarray, optional
+        Starting theta for the first restarts.
+    seed : int, optional
+        Seed for the random starts.
+    use_dual_annealing : bool, default False
+        Use scipy's ``dual_annealing`` over a box (+/-20 for the AR, MA and
+        Cholesky diagonal entries, +/-50 for the off-diagonal and mean entries)
+        with ``maxiter = 100 n_restarts``, instead of restarts.
+    no_local_search : bool, default False
+        Passed to ``dual_annealing``.
+    final_polish : bool, default False
+        Run one BFGS polish after ``dual_annealing``.
+    slopes : ndarray of shape (d,), optional
+        Per-band slopes of a known linear trend, modeled inside the likelihood
+        and returned in the result. None means no trend.
+    chol_ridge_lambda : float, default 0.0
+        Strength of the prior on the Cholesky log-variances ``log Sigma_bb``.
+        0 turns it off.
+    chol_ridge_center : float or array_like of shape (d,), default 0.0
+        Center of that prior (the floor of the soft box), in ``log Sigma_bb``.
+    ar_band_lambda : float, optional
+        Strength of the soft prior that keeps the AR root frequencies inside
+        the band the cadence can observe. If both band lambdas are None, a
+        near-hard hinge (scale 1e8) is used instead.
+    ma_band_lambda : float, optional
+        The same for the MA root frequencies.
+    chol_ridge_onesided : bool, default False
+        Penalize only ``log Sigma_bb`` below the center (a soft floor) instead
+        of a symmetric Gaussian.
+    chol_ridge_center_hi : array_like of shape (d,), optional
+        Upper center that turns the one-sided floor into a two-sided soft box.
+    ar_damping_lambda : float, optional
+        Strength of a one-sided floor on the damping ``|Re lambda_k|`` of the
+        AR poles. None or 0 turns it off.
+    pole_zero_lambda : float, optional
+        Penalizes an MA zero approaching an AR pole (the (2,1) to (1,0)
+        redundancy). None or 0 turns it off.
+    ar_pool_lambda : float, optional
+        Partial pooling: shrinks each band's log AR root frequencies (and the
+        damping ratios of quadratic factors) toward their mean across bands.
+    ma_pool_lambda : float, optional
+        The same for the MA root frequencies.
+    corr_ridge_lambda : float, default 0.0
+        Ridge that shrinks the off-diagonal correlations of Sigma toward 0.
+    diag_load_lambda : float, default 0.0
+        Inside the likelihood, Sigma is replaced by
+        ``Sigma + diag_load_lambda * mean(diag Sigma) * I``.
+    ma_above_ar : bool, default False
+        Start the MA zero above the AR pole frequency in random starts.
+    maxiter : int, default 1000
+        Iteration limit of each local optimization.
+    use_jax_grad : bool, default False
+        Use the JAX analytic gradient where the order and penalties allow it;
+        otherwise scipy uses finite differences.
+    jax_gtol : float, default 1e-5
+        Gradient tolerance of the optimizer when ``use_jax_grad`` is on.
+    overdamped_reset : bool, default False
+        For p >= 2 with a warm start, add a seed in the overdamped basin.
+    pso_polish : bool, default False
+        After the restarts, run a bounded particle swarm seeded at the best
+        point. It can only improve on that point.
+    pso_particles : int, default 40
+        Swarm size.
+    pso_iters : int, default 200
+        Swarm iterations.
+    random_start_damping : Literal["under", "over", "both"], default "under"
+        Damping of random starts for quadratic AR factors: underdamped,
+        overdamped, or a coin flip per factor. "over" and "both" also turn on
+        ``overdamped_reset``.
     local_only : bool, default False
-        With a valid warm_theta, search from that point and nowhere else: no
-        jitter, no random restarts, and none of the damping-reset seeds that are
-        otherwise appended for p>=2. The result is then a pure local descent, so
-        the returned objective cannot exceed the objective at warm_theta. Used
-        by the two-stage MLE finish, where an ascent that is guaranteed relative
-        to its own starting point is the whole point of the stage.
-
-    restart_score : callable or None, default None
-        Function of theta, higher is better, used to RANK the restarts against
-        each other. None keeps the historical behaviour: rank on the objective
-        each restart minimized, which is what every arm to date was fitted with.
-
-        Supply it when the search minimizes something other than the function
-        the result will be reported on, which is exactly the two-stage finish.
-        Two ways that happens here. Under use_jax_grad the restarts minimize the
-        JAX objective while the estimate is reported on the Kalman likelihood;
-        the two agree to six decimals at a sane theta and can differ by hundreds
-        of nats at a runaway MA coefficient. And for p>=2 the seed list gets
-        damping resets that land in other basins. So the restart with the best
-        res.fun need not be the one with the best reported likelihood, and every
-        losing restart is otherwise discarded without ever being scored on it.
-
-    restart_cond_max : float or None, default None
-        Condition number of Sigma above which a restart is treated as sitting on
-        the Sigma->0 boundary and demoted below every well conditioned restart,
-        however good its likelihood. 1e12 is the measured separator; see
-        _quality_tier. None (default) disables the gate and the ranking is
-        exactly the historical one.
-
-    restart_grad : callable or None, default None
-        Function of theta returning the infinity norm of the gradient of the
-        REPORTED likelihood. Used only to promote a well conditioned restart
-        that has actually converged above one that has not. Ignored unless
-        restart_cond_max is also set, because a vanishing gradient at the
-        boundary means degeneracy rather than convergence and promoting on it
-        alone inverts the ranking. None (default) disables the promotion.
-
+        With a valid ``warm_theta``, search from it alone: no jitter, random or
+        reset seeds. The result is then a pure local descent and its objective
+        cannot exceed the objective at ``warm_theta``. Stage 2 uses this.
+    pso_w : float, default 0.72
+        Swarm inertia weight.
+    pso_c1 : float, default 1.49
+        Pull toward each particle's own best.
+    pso_c2 : float, default 1.49
+        Pull toward the neighborhood best.
+    pso_topology : Literal["global", "ring"], default "global"
+        Neighborhood of the social term.
+    restart_score : callable, optional
+        ``theta -> score`` (higher is better) used to rank restarts. None ranks
+        on the objective each restart minimized. Pass it when the result is
+        reported on a different function than the one minimized (stage 2).
+    restart_cond_max : float, optional
+        Condition number of Sigma above which a restart counts as on the
+        ``Sigma -> 0`` boundary and ranks below every well-conditioned restart.
+        1e12 separates the two in our fits. None turns the gate off.
+    restart_grad : callable, optional
+        ``theta -> max |gradient|`` of the reported likelihood. Ranks a
+        converged well-conditioned restart above one that has not converged.
+        Used only together with ``restart_cond_max``.
     restart_gtol_rel : float, default 1e-4
-        Relative tolerance for that stationarity promotion: a restart counts as
-        converged when ||grad||inf <= restart_gtol_rel * max(1, |score|), the
-        same test stage2.finish_mle accepts on.
+        A restart counts as converged when
+        ``max |gradient| <= restart_gtol_rel * max(1, |score|)``.
+    precondition : Literal["curvature"] or None, optional
+        Search in ``z = theta / scales``, with ``scales`` from the Hessian
+        diagonal at the warm start (``curvature_scales``). Needs
+        ``use_jax_grad``; falls back to the raw search if the Hessian fails. The
+        returned theta and SEs are in theta coordinates.
 
-        A restart whose score is non-finite is DEMOTED rather than dropped: it
-        loses to any scorable restart and comes back only when no restart was
-        scorable at all. So an unscorable point can never displace a scorable
-        one, while a fit whose restarts are every one unscorable still returns a
-        point instead of raising. The returned dict records which metric decided
-        the winner under result["restarts"]["ranked_by"] --
-        "objective_fallback" marks that last case -- and how many restarts were
-        demoted under result["restarts"]["unscorable"].
+    Returns
+    -------
+    dict
+        ``theta``; the state space ``F``, ``G``, ``H``, ``Sigma``; ``mu``;
+        ``ar_factors`` and ``ma_factors``; ``loglik`` (the penalized objective
+        at the optimum, sign flipped); ``loglik_pure`` (the log-likelihood
+        without penalty, for AICc); ``success``; ``R``; ``hess_inv``;
+        ``slopes``; ``diag_load_lambda``; and ``restarts``, which records the
+        number attempted and finite, the winning restart, how they were ranked
+        (``ranked_by``), how many could not be scored, and whether the search
+        was preconditioned.
 
-    Note: near-zero innovation variance is a likelihood-geometry issue
-    (pole-zero near-cancellation, covariance-degenerate basin) rather than
-    a parameterization failure. Positivity is guaranteed by the log-Cholesky
-    parameterization. Diagnosis should use diag_stationary.py profile scans.
+    Notes
+    -----
+    With both band lambdas None the band prior is a near-hard hinge with scale
+    1e8. The two-stage estimator passes 0 in stage 2 to turn it off.
+
+    A restart whose score is not finite ranks below every scorable restart and
+    is returned only when no restart could be scored
+    (``restarts["ranked_by"] == "objective_fallback"``).
     """
     d       = data.d
     n_ar    = d * p

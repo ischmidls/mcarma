@@ -203,62 +203,63 @@ def loglik(t_obs, y_obs, F, G, H, V, C_list, R_list, mu,
            slopes=None, print_every=60, lambda_max_real=None,
            return_pred=False, return_innov=False):
     """
-    Log-likelihood for linear Gaussian MCARMA state-space model via
-    Kalman filter prediction error decomposition.
+    Gaussian log-likelihood of an MCARMA state-space model by the Kalman filter.
 
-    State equation (zero-mean):
+    Uses the prediction error decomposition. The state starts from its
+    stationary distribution.
+
+    State equation (zero mean):
+
         dZ = F Z dt + G dB,   Cov(dB) = V dt
-        Z_0 ~ stationary distribution (mean zero, cov P_stationary)
 
-    Observation equation (optional deterministic per-band linear trend):
-        Y_k = C_k (mu + beta * t_k + H Z_k) + eps_k,   eps_k ~ N(0, R_k)
+    Observation equation, with an optional known per-band linear trend
+    ``beta = slopes``:
 
-    where ``beta`` is the per-band slope vector supplied via ``slopes``.
-    With ``slopes=None`` the trend term vanishes and the observation
-    equation reduces to ``Y_k = C_k (mu + H Z_k) + eps_k``.
+        Y_k = C_k (mu + beta t_k + H Z_k) + eps_k,   eps_k ~ N(0, R_k)
 
-    Innovation:
-        v_k = Y_k - C_k mu - C_eff_k Z_{k|k-1}
-        S_k = C_eff_k P_{k|k-1} C_eff_k^T + R_k   (always scalar)
-
-    Performance
-    -----------
-    - All (Phi_k, Q_k) pairs and observation arrays are precomputed
-      before the sequential loop, keeping the hot path free of scipy
-      calls and Python list indexing overhead.
-    - S is always scalar so matrix inversion is replaced by 1/S.
-    - P symmetry is enforced by cheap averaging; project_pd is called
-      only when a diagonal entry actually goes negative.
+    Each observation is one band, so the innovation variance
+    ``S_k = C_eff_k P_{k|k-1} C_eff_k^T + R_k`` is a scalar.
 
     Parameters
     ----------
-    t_obs  : (n,) observation times
-    y_obs  : (n,) scalar observations (NOT pre-centred)
-    F      : (dp, dp) drift matrix
-    G      : (dp, d) input matrix
-    H      : (d, dp) MA observation matrix
-    V      : (d, d) latent driving covariance
-    C_list : list of n (1, d) band selector matrices
-    R_list : list of n (1, 1) observation noise matrices
-    mu     : (d, 1) per-band mean vector
-    slopes : (d,) array or None, default None
-        Per-band slopes of a known/fixed deterministic linear trend in
-        observation time. When given, ``slopes[band_k] * t_obs[k]`` is added
-        to the predicted observation mean (folded into the per-observation
-        mean offset). When None, no trend is applied and behaviour is
-        identical to the original function.
-    print_every : seconds between progress prints (0 to disable)
+    t_obs : ndarray of shape (n,)
+        Observation times, sorted.
+    y_obs : ndarray of shape (n,)
+        Observed values (not centered; ``mu`` is subtracted here).
+    F : ndarray of shape (dp, dp)
+        Drift matrix.
+    G : ndarray of shape (dp, d)
+        Input matrix.
+    H : ndarray of shape (d, dp)
+        Observation matrix (carries the MA coefficients).
+    V : ndarray of shape (d, d)
+        Covariance of the Wiener drivers (Sigma).
+    C_list : list of ndarray
+        n band-selector rows, each shape (1, d).
+    R_list : list of ndarray
+        n measurement-noise variances, each shape (1, 1).
+    mu : ndarray of shape (d, 1)
+        Per-band mean.
+    slopes : ndarray of shape (d,), optional
+        Per-band slopes of a known linear trend in time. None means no trend.
+    print_every : float, default 60
+        Seconds between progress prints; 0 turns them off.
+    lambda_max_real : float, optional
+        Largest real part of the eigenvalues of F, if already computed.
     return_pred : bool, default False
-        If True, also return yhat (n,) — the Kalman one-step-ahead
-        predicted observations  E[Y_k | Y_1, ..., Y_{k-1}]  for every k.
-        When False (default) behaviour is identical to the original function.
+        Also return the one-step-ahead predictions.
+    return_innov : bool, default False
+        Also return the predictions and the innovation variances.
 
     Returns
     -------
     ll : float
-        Log-likelihood (NaN if numerically degenerate).
-    yhat : ndarray (n,), only when return_pred=True
-        One-step-ahead predicted observations at each time step.
+        Log-likelihood, or NaN if the filter degenerates.
+    yhat : ndarray of shape (n,)
+        One-step-ahead predictions ``E[Y_k | Y_1, ..., Y_{k-1}]``. Only with
+        ``return_pred`` or ``return_innov``.
+    S : ndarray of shape (n,)
+        Innovation variances. Only with ``return_innov``.
     """
     n_obs     = len(t_obs)
     state_dim = F.shape[0]

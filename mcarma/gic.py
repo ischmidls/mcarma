@@ -105,25 +105,39 @@ def _solve_spd(J, B):
 
 
 def compute_gic(data, p, q, theta, slopes=None, prior=None):
-    """GIC and its effective dimension for one penalized mCARMA fit.
+    """
+    GIC and its effective dimension for one penalized MCARMA fit.
 
     Parameters
     ----------
-    data : the fit's data object (same one passed to the fitter / jax_loglik).
-    p, q : CARMA order.
-    theta : converged parameter vector (length n_ar + n_ma + n_chol + d).
-    slopes : optional per-band linear slopes, as passed to ``build_objective``.
-    prior : dict of the penalty lambdas / centers used at fit time (the same
-        keyword arguments given to ``build_objective``); ``None`` = no penalty.
+    data : ObservationData
+        The data the fit used (the same object passed to the fitter).
+    p : int
+        AR order.
+    q : int
+        MA order.
+    theta : ndarray of shape (n_ar + n_ma + n_chol + d,)
+        Converged parameter vector.
+    slopes : ndarray of shape (d,), optional
+        Per-band linear slopes, as passed to ``build_objective``.
+    prior : dict, optional
+        The penalty keyword arguments used at fit time (the same ones given to
+        ``build_objective``). None means no penalty.
 
     Returns
     -------
-    dict with the pure ``loglik``; nominal parameter count ``k``; the GIC
-    effective dimension ``df_gic`` (full, with the penalty term) and
-    ``df_leading`` (the ``tr(J^{-1}K)`` piece alone); ``gic``, ``aic``, and the
-    small-sample ``aicc`` for reference; and diagnostics ``penalty_term``,
-    ``g_norm`` (size of the penalty gradient, ~0 where the penalty is inactive),
-    ``bread_ridged`` (whether J needed a PD ridge), and ``n_obs``.
+    dict
+        With keys
+
+        - ``loglik``: the log-likelihood without the penalty.
+        - ``k``: nominal parameter count; ``n_obs``: number of observations.
+        - ``df_gic``: GIC effective dimension, including the penalty term.
+        - ``df_leading``: the ``tr(J^-1 K)`` part of ``df_gic`` alone.
+        - ``penalty_term``: ``(1/n) g^T J^-1 g``, the rest of ``df_gic``.
+        - ``gic``: ``-2 loglik + 2 df_gic``; ``aic`` and ``aicc`` for reference.
+        - ``g_norm``: size of the penalty gradient (about 0 where the penalty is
+          inactive).
+        - ``bread_ridged``: True if J needed a ridge to be positive definite.
     """
     loglik, J, K, g_lambda, n_obs = _bread_meat(
         data, p, q, theta, slopes=slopes, prior=prior)

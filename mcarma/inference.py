@@ -65,18 +65,39 @@ def approx_hessian(func, x0, args=(), epsilon=None):
 
 def mle_cov(theta_fit, data, p, q, prior_kwargs=None, use_jax=False,
             slopes=None):
-    """Invert a finite-difference Hessian of the objective at ``theta_fit``.
+    """
+    Covariance from a finite-difference Hessian of the objective at ``theta_fit``.
 
-    The Hessian must be of the same objective the fit optimized. With
-    ``prior_kwargs=None`` that is the ordinary likelihood, the objective
-    `mcarma.fit` reports at; pass the fit's penalty keywords for a
-    single-stage penalized fit. ``slopes`` are the fit's per-band trends, if
-    it had any. Falls back to ``pinv`` when the Hessian is not positive
-    definite.
+    The Hessian must be of the objective the fit optimized. Falls back to
+    ``pinv`` when the Hessian is not positive definite.
 
-    Returns ``(cov, pd)``. ``use_jax`` is accepted for call-site symmetry, but
-    the Hessian here is always finite differences (see `polished_cov` for the
-    JAX path)."""
+    Parameters
+    ----------
+    theta_fit : ndarray
+        Fitted parameter vector ``[AR | MA | Cholesky | mu]``.
+    data : ObservationData
+        The light curve that was fitted.
+    p : int
+        AR order.
+    q : int
+        MA order.
+    prior_kwargs : dict, optional
+        Penalty keyword arguments of the objective to differentiate. None
+        means the ordinary likelihood, which is right for ``mcarma.fit``. For a
+        single-stage penalized fit, pass the penalties it used.
+    use_jax : bool, default False
+        Accepted for call-site symmetry; the Hessian here is always finite
+        differences (``polished_cov`` has the JAX path).
+    slopes : ndarray of shape (d,), optional
+        The fit's per-band trend slopes, if it had any.
+
+    Returns
+    -------
+    cov : ndarray of shape (n_theta, n_theta)
+        Inverse Hessian.
+    pd : bool
+        Whether the Hessian was positive definite.
+    """
     pk = _resolve_prior(prior_kwargs)
     pen = lambda th: neg_loglik(th, data, p, q, slopes=slopes, **pk)
     H = approx_hessian(pen, theta_fit)
@@ -135,47 +156,74 @@ def _jax_se_objs(data, p, q, pk, slopes=None):
 def polished_cov(theta_fit, data, p, q, prior_kwargs=None,
                  gtol=1e-2, max_rounds=8, hess_method="rich", use_jax=False,
                  slopes=None):
-    """Polish ``theta_fit`` to a stationary point, then invert the Hessian there.
+    """
+    Polish ``theta_fit`` to a stationary point, then invert the Hessian there.
 
-    With ``prior_kwargs=None`` the objective is the ordinary likelihood, the
-    one `mcarma.fit` reports at; pass the fit's penalty keywords for a
-    single-stage penalized fit. ``slopes`` are the fit's per-band trends, if
-    it had any.
+    The fit's BFGS ``hess_inv`` is a preconditioner at the point where the
+    optimizer stopped, not the curvature at the optimum, and gives standard
+    errors that are too small. This function instead
 
-    The fit's BFGS ``hess_inv`` is a descent preconditioner evaluated at the
-    optimizer's stopping point, NOT the curvature at a stationary optimum -- it
-    makes the SEs too small (under-coverage). This mirrors the real-data
-    ``penalized_hessian`` estimator instead:
+    1. polishes ``theta_fit`` to the optimum of the same objective the fit
+       used, alternating L-BFGS-B and BFGS until the gradient is small, and
+    2. computes the Hessian at that optimum and inverts it (``pinv`` if it is
+       not positive definite).
 
-      1. polish ``theta_fit`` to the optimum of the SAME penalized objective the
-         fit used (matched ``prior_kwargs``), alternating L-BFGS-B / BFGS until
-         the gradient is small -- the quadratic expansion is only valid at
-         grad~0;
-      2. recompute a Hessian AT that optimum and invert it (pinv if non-PD).
+    With ``use_jax`` the polish uses the JAX gradient and the Hessian is exact
+    (Hessian-vector products), about 80 times faster than finite differences
+    with the same SEs. It falls back to finite differences when the order or
+    penalty is not supported.
 
-    With ``use_jax`` the re-polish runs on the JAX analytic value+grad (jac=True)
-    and the Hessian is the JAX autodiff Hessian -- exact and ~80x faster than the
-    FD re-polish + FD Hessian, with statistically identical SEs (validated). This
-    is a SPEED fix only; the coverage itself is addressed by the bootstrap. Falls
-    back to FD whenever the config is unsupported.
+    Parameters
+    ----------
+    theta_fit : ndarray
+        Fitted parameter vector ``[AR | MA | Cholesky | mu]``.
+    data : ObservationData
+        The light curve that was fitted.
+    p : int
+        AR order.
+    q : int
+        MA order.
+    prior_kwargs : dict, optional
+        Penalty keyword arguments of the objective to differentiate. None
+        means the ordinary likelihood, which is right for ``mcarma.fit``. For a
+        single-stage penalized fit, pass the penalties it used.
+    gtol : float, default 1e-2
+        Gradient sup-norm at which polishing stops.
+    max_rounds : int, default 8
+        Maximum polish rounds.
+    hess_method : Literal["rich", "fd"], default "rich"
+        Finite-difference Hessian when JAX is not used: ``"rich"`` is
+        numdifftools' Richardson extrapolation (central differences if
+        numdifftools is missing); anything else is one-step central
+        differences.
+    use_jax : bool, default False
+        Use the JAX gradient and Hessian where supported.
+    slopes : ndarray of shape (d,), optional
+        The fit's per-band trend slopes, if it had any.
 
-    Returns ``(theta_map, cov, pd, grad_norm, backend)``; the polished
-    ``theta_map`` is also the proper point estimate for recovery (the penalized
-    optimum, not the loose stop).
+    Returns
+    -------
+    theta_map : ndarray
+        The polished optimum, the point estimate the SEs belong to.
+    cov : ndarray of shape (n_theta, n_theta)
+        Inverse Hessian at ``theta_map``.
+    pd : bool
+        Whether the full Hessian was positive definite.
+    grad_norm : float
+        Gradient sup-norm at ``theta_map``.
+    backend : str
+        Which polish and Hessian were used.
 
-    What ``pd`` does and does not mean
-    ----------------------------------
-    ``pd`` tests the FULL Hessian for positive definiteness. That is the right
-    test only at an interior optimum. When a coordinate settles on the Sigma
-    soft-box floor or a resolvable-band edge, the optimum is constrained, and a
-    direction the penalty wall blocks can carry negative curvature while the
-    point is still a maximum over the feasible set. Measured on the 134-object
-    Stripe 82 fits, the full Hessian is PD at 13 of the 89 converged objects
-    while the Hessian restricted to the unconstrained coordinates is PD at all
-    89. So ``pd=False`` is not by itself evidence of a bad fit; check whether
-    coordinates are on a wall before reading it that way. ``cov`` uses ``pinv``
-    when ``pd`` is False, so the returned SEs are still usable, and the SEs of
-    on-wall coordinates are the ones to distrust."""
+    Notes
+    -----
+    ``pd`` tests the full Hessian. When a coordinate sits on the Sigma
+    soft-box floor or a band edge, the optimum is constrained and a direction
+    the penalty blocks can have negative curvature at a maximum. On the 134
+    Stripe 82 fits the full Hessian is positive definite at 13 of the 89
+    converged objects, and the Hessian restricted to the unconstrained
+    coordinates at all 89. So ``pd=False`` alone does not mean a bad fit; the
+    SEs of coordinates on a wall are the ones to distrust.
+    """
     import scipy.optimize as so
     pk = _resolve_prior(prior_kwargs)
     pen = lambda th: float(neg_loglik(th, data, p, q, slopes=slopes, **pk))
@@ -330,27 +378,48 @@ def extract_rho12(theta, cov, p, q, d, diag_load_lambda=0.0):
 def standard_errors(theta, data, p, q, *, result=None, prior_kwargs=None,
                     source="auto", use_jax=False, hess_method="rich",
                     slopes=None):
-    """Single entry point for the parameter covariance / SEs of a fit.
+    """
+    Parameter covariance and standard errors of a fit.
 
-    ``prior_kwargs=None`` (the default) differentiates the ordinary
-    likelihood, which is right for `mcarma.fit`. For a single-stage
-    `mcarma.fit_penalized` fit, pass the same penalty keywords the fit used
-    (``{}`` for its defaults). ``slopes`` are the fit's per-band trends, if it
-    had any; they are not read from ``result``.
+    Parameters
+    ----------
+    theta : ndarray
+        Fitted parameter vector ``[AR | MA | Cholesky | mu]``.
+    data : ObservationData
+        The light curve that was fitted.
+    p : int
+        AR order.
+    q : int
+        MA order.
+    result : dict, optional
+        The fit's result dict; needed only for ``source="hess_inv"``.
+    prior_kwargs : dict, optional
+        Penalty keyword arguments of the objective to differentiate. None (the
+        default) means the ordinary likelihood, which is right for
+        ``mcarma.fit``. For a single-stage ``mcarma.fit_penalized`` fit, pass the
+        same penalties (``{}`` for its defaults).
+    source : Literal["auto", "polish", "hess_inv", "exact"], default "auto"
+        ``"auto"`` and ``"polish"``: polish to the optimum, then an exact (JAX)
+        or finite-difference Hessian (``polished_cov``). ``"hess_inv"``: the
+        fit's BFGS inverse Hessian, symmetrized (falls through to ``"exact"``
+        if missing). ``"exact"``: finite-difference Hessian at ``theta``
+        (``mle_cov``).
+    use_jax : bool, default False
+        Use the JAX gradient and Hessian where supported.
+    hess_method : Literal["rich", "fd"], default "rich"
+        Finite-difference method when JAX is not used (see ``polished_cov``).
+    slopes : ndarray of shape (d,), optional
+        The fit's per-band trend slopes, if it had any (not read from
+        ``result``).
 
-    The ``source`` values:
-
-      * ``"auto"``  -> repolish + (JAX-HVP if ``use_jax`` and supported, else FD)
-                       Hessian. The trustworthy SE; nothing silently uses hess_inv.
-      * ``"polish"`` -> same as "auto".
-      * ``"hess_inv"`` -> the fit's BFGS inverse Hessian (``result["hess_inv"]``),
-                       symmetrized; falls through to "exact" if it is unavailable.
-      * ``"exact"`` -> FD Hessian of the penalized objective at ``theta`` (mle_cov).
-
-    Returns ``dict(theta_se, cov, pd, se_backend, grad_norm_map)``. ``theta_se`` is
-    the polished optimum for the polish/auto paths (the proper point estimate)
-    and the input ``theta`` otherwise. ``grad_norm_map`` is None off the polish
-    path; the ``_map`` in that key name is historical."""
+    Returns
+    -------
+    dict
+        ``theta_se``: the point the SEs belong to (the polished optimum on the
+        polish paths, else ``theta``); ``cov``; ``pd``; ``se_backend``;
+        ``grad_norm_map``: gradient norm at the polished point (None off the
+        polish path).
+    """
     pk = prior_kwargs
     extra = {} if slopes is None else {"slopes": slopes}
     theta_se = np.asarray(theta)

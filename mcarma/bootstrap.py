@@ -65,18 +65,47 @@ def _refit(t, y, band, R, d, p, q, prior, n_restarts_perband, maxiter,
 def parametric_bootstrap_se(theta_fit, data, p, q, prior=None, n_boot=24,
                             n_restarts_perband=4, maxiter=300,
                             use_jax_grad=False, seed0=7000, verbose=False):
-    """Parametric bootstrap of the fit at (p, q) on `data`'s exact design.
+    """
+    Parametric bootstrap standard errors on the data's own design.
 
-    Simulate `n_boot` CARMA(p,q) light curves from `theta_fit` on the same
-    times / bands / per-obs noise as `data`, refit each at (p,q) (no slopes: the
-    simulated process is trend-free), and summarise the refit theta vectors.
-    ``prior=None`` refits with `mcarma.fit`; a dict of penalty keywords refits
-    with `mcarma.fit_penalized` under them (see the module docstring).
+    Simulates ``n_boot`` light curves from ``theta_fit`` at the same times,
+    bands and measurement errors as ``data``, refits each at (p, q) (without
+    slopes, since the simulated process has no trend) and summarizes the
+    refitted thetas.
 
-    Returns dict(theta_se, boot_mean, theta_bc, boot_n, boot_thetas) or None if
-    fewer than 2 reps succeeded.  theta_bc = 2*theta_fit - boot_mean is the
-    bias-corrected estimate; theta_se is the per-parameter empirical SD (the
-    honest, Hessian-free SE).  For q >= 1 the MA coeff is theta[p*d].
+    Parameters
+    ----------
+    theta_fit : ndarray
+        Fitted parameter vector ``[AR | MA | Cholesky | mu]``.
+    data : ObservationData
+        The light curve that was fitted.
+    p : int
+        AR order.
+    q : int
+        MA order.
+    prior : dict, optional
+        None refits with ``mcarma.fit``. A dict of penalty keyword arguments
+        refits with ``mcarma.fit_penalized`` under them.
+    n_boot : int, default 24
+        Number of bootstrap replicates.
+    n_restarts_perband : int, default 4
+        Restarts of each per-band warm-start fit.
+    maxiter : int, default 300
+        Iteration limit of each refit.
+    use_jax_grad : bool, default False
+        Use the JAX gradient in the refits.
+    seed0 : int, default 7000
+        Replicate i uses seed ``seed0 + i``.
+    verbose : bool, default False
+        Print progress.
+
+    Returns
+    -------
+    dict or None
+        None if fewer than 2 replicates succeeded. Otherwise ``theta_se`` (the
+        standard deviation of each parameter across replicates), ``boot_mean``,
+        ``theta_bc = 2 theta_fit - boot_mean`` (bias corrected), ``boot_n``
+        and ``boot_thetas``.
     """
     theta_fit = np.asarray(theta_fit, dtype=float)
     d = data.d
@@ -117,26 +146,49 @@ def parametric_bootstrap_se(theta_fit, data, p, q, prior=None, n_boot=24,
 def subsampling_se(theta_fit, data, p, q, prior=None, m=None, n_sub=40,
                    n_restarts_perband=4, maxiter=300, use_jax_grad=False,
                    seed0=9000, verbose=False):
-    """m-out-of-n subsampling SE (Politis-Romano-Wolf), WITHOUT replacement.
+    """
+    m-out-of-n subsampling standard errors, without replacement.
 
-    Independent of the parametric bootstrap above: instead of regenerating data
-    from the fitted model, we refit on genuine subsamples of the observed light
-    curve, so it does NOT assume the model is correctly specified.
+    Refits on subsamples of the observed light curve instead of simulating from
+    the fitted model, so it does not assume the model is correct. Draws
+    ``n_sub`` subsamples of ``m`` epochs, stratified by band, refits each at
+    (p, q) with the same warm start and prior, takes the standard deviation of
+    each parameter and rescales by ``sqrt(m / n)``.
 
-    Procedure.  Draw ``n_sub`` subsamples of ``m = round(n**(2/3))`` epochs
-    without replacement, stratified by band (so every band keeps its share and
-    stays identifiable), refit each at (p, q) with the same per-band warm start
-    and prior, take the per-parameter SD of the subsample estimates, and rescale
-    to the full-sample SE by ``sqrt(m/n)``.  The rescaling is the subsampling
-    identity: if ``sqrt(k)*(theta_k - theta)`` shares one limiting law, then
-    ``SD(theta_m) ~ sqrt(V/m)`` and the full-sample SE is
-    ``SD(theta_m)*sqrt(m/n) ~ sqrt(V/n)``.  CARMA is continuous-time, so dropping
-    epochs just yields a sparser irregular series the Kalman filter handles
-    natively.
+    Parameters
+    ----------
+    theta_fit : ndarray
+        Fitted parameter vector ``[AR | MA | Cholesky | mu]``.
+    data : ObservationData
+        The light curve that was fitted.
+    p : int
+        AR order.
+    q : int
+        MA order.
+    prior : dict, optional
+        None refits with ``mcarma.fit``. A dict of penalty keyword arguments
+        refits with ``mcarma.fit_penalized`` under them.
+    m : int, optional
+        Subsample size. Defaults to ``round(n^(2/3))``.
+    n_sub : int, default 40
+        Number of subsamples.
+    n_restarts_perband : int, default 4
+        Restarts of each per-band warm-start fit.
+    maxiter : int, default 300
+        Iteration limit of each refit.
+    use_jax_grad : bool, default False
+        Use the JAX gradient in the refits.
+    seed0 : int, default 9000
+        Subsample s uses seed ``seed0 + s``.
+    verbose : bool, default False
+        Print progress.
 
-    Returns dict(theta_se, m, n, sub_n, theta_sub_std, sub_thetas) or None if
-    fewer than 2 subsample fits succeeded.  For q >= 1 the MA coeff is
-    theta[p*d].
+    Returns
+    -------
+    dict or None
+        None if fewer than 2 subsample fits succeeded. Otherwise ``theta_se``
+        (rescaled to the full sample), ``m``, ``n``, ``sub_n``,
+        ``theta_sub_std`` (before rescaling) and ``sub_thetas``.
     """
     theta_fit = np.asarray(theta_fit, dtype=float)
     d = data.d

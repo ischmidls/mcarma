@@ -35,15 +35,42 @@ def _sizes(sizes):
 
 
 def reconstruct_band(t, y, band, R, F, G, H, V, ref_band, t_eval, mu=None):
-    """Posterior mean + std of one reference band on a dense grid, refit-free.
+    """
+    Smoothed light curve of one band on a dense time grid, without refitting.
 
-    Runs the RTS smoother over the observed (t, y, band, R) light curve at the
-    supplied state space (F, G, H, V) and evaluates the reference band on the
-    dense t_eval grid.  The observed values are assumed per-band centered
-    unless an observation mean ``mu`` (shape (d, 1)) is supplied.
+    Runs the RTS smoother over the observed light curve at the given state
+    space and evaluates the reference band on ``t_eval``.
 
-    Returns dict with keys ``yhat`` and ``std`` (each len(t_eval)) plus the
-    reference-band observations ``t_obs`` and ``y_obs``.
+    Parameters
+    ----------
+    t : ndarray of shape (n,)
+        Observation times.
+    y : ndarray of shape (n,)
+        Observed values, centered per band unless ``mu`` is given.
+    band : ndarray of int, shape (n,)
+        Band index of each observation.
+    R : ndarray of shape (n,)
+        Measurement-noise variance of each observation.
+    F : ndarray of shape (dp, dp)
+        Drift matrix, e.g. ``fit(...)["F"]``.
+    G : ndarray of shape (dp, d)
+        Input matrix.
+    H : ndarray of shape (d, dp)
+        Observation matrix.
+    V : ndarray of shape (d, d)
+        Covariance of the Wiener drivers (``fit(...)["Sigma"]``).
+    ref_band : int
+        Band to reconstruct.
+    t_eval : ndarray of shape (m,)
+        Times at which to evaluate it.
+    mu : ndarray of shape (d, 1), optional
+        Per-band mean. Defaults to zeros (centered data).
+
+    Returns
+    -------
+    dict
+        ``yhat`` and ``std`` on ``t_eval`` (each shape (m,)), and the
+        reference band's observations ``t_obs``, ``y_obs`` and ``R_obs``.
     """
     t = np.asarray(t, float)
     y = np.asarray(y, float)
@@ -66,16 +93,38 @@ def reconstruct_band(t, y, band, R, F, G, H, V, ref_band, t_eval, mu=None):
 def plot_order_panels(panels, out, suptitle, ylabel, obs_label,
                       xlabel="time since start (days)", figsize=None,
                       sizes=None):
-    """Stacked reconstruction panels, one per generative order or regime.
+    """
+    Stacked reconstruction panels, one per model order or regime.
 
-    Each entry of ``panels`` is a dict with the dense time axis ``x``, the
-    posterior ``yhat`` and ``std`` on ``x``, the reference-band observations
-    ``t_obs``/``y_obs`` (same time origin as ``x``), and an annotation
-    ``title``.  Draws the +/-2 sigma band, the smoother mean, and the
-    observations, and writes ``out``.
+    Draws the +/-2 sd band, the smoothed mean and the observations in each
+    panel, and saves the figure.
 
-    ``sizes`` overrides ``_DEFAULT_SIZES`` for a caller that knows the printed
-    width.
+    Parameters
+    ----------
+    panels : list of dict
+        Each panel is a dict with the dense time axis ``x``, the smoothed
+        ``yhat`` and ``std`` on ``x``, the reference-band observations ``t_obs``
+        and ``y_obs`` (same time origin as ``x``) and a ``title``.
+    out : str or path
+        Output file (saved at 200 dpi).
+    suptitle : str
+        Figure title.
+    ylabel : str
+        Y-axis label.
+    obs_label : str
+        Legend label of the observations.
+    xlabel : str, default "time since start (days)"
+        X-axis label.
+    figsize : tuple of float, optional
+        Figure size in inches. Defaults to ``(9.2, 2.75 n + 0.5)`` for n panels.
+    sizes : dict, optional
+        Font sizes that override the defaults (keys ``suptitle``, ``title``,
+        ``label``, ``tick``, ``legend``, ``annot``).
+
+    Returns
+    -------
+    str or path
+        ``out``.
     """
     import matplotlib
     matplotlib.use("Agg")
@@ -124,26 +173,55 @@ def plot_order_grid(panels, out, col_titles, row_labels, suptitle, ylabel,
                     obs_labels, xlabel="time since start (days)",
                     figsize=None, sharey_row=True, sizes=None, sharex=True,
                     sharey=None, legend_anchor=(0.5, 0.918)):
-    """Reconstruction panels on a (order x study) grid.
+    """
+    Reconstruction panels on an (order x study) grid.
 
-    ``panels`` is a list of columns, each a list of per-order panel dicts in the
-    same format ``plot_order_panels`` takes.  With ``sharex=True`` every column
-    is drawn on a common x range so the observing designs are compared at the
-    same days per inch, which is the whole point of the side-by-side: the
-    columns differ in how many points fall in the same window, not in how much
-    time is on show.  Pass ``sharex="col"`` when a column is deliberately shown
-    over a different span (a survey run out to its full length, say); the caller
-    then owes the reader the span in that column's title, because the days per
-    inch no longer match.  Rows share a y range by default so the +/-2 sigma
-    bands are comparable across the row.
+    With ``sharex=True`` every column has the same x range, so the observing
+    designs are compared at the same days per inch: the columns differ in how
+    many points fall in the window, not in how much time is shown. Rows share a
+    y range by default so the +/-2 sd bands compare across a row.
 
-    ``obs_labels`` is one legend label per column (the reference band can differ
-    between studies).  ``sizes`` overrides ``_DEFAULT_SIZES`` for a caller that
-    knows the printed width.  ``sharey`` overrides ``sharey_row`` outright and
-    takes anything ``plt.subplots`` takes; pass ``"col"`` when it is the column
-    and not the row that carries one process under different observing designs,
-    so the comparison the column exists to make is read off a common y range.
-    Returns ``out``.
+    Parameters
+    ----------
+    panels : list of list of dict
+        One list per column, each holding one panel per order.
+        Each panel is a dict with the dense time axis ``x``, the smoothed
+        ``yhat`` and ``std`` on ``x``, the reference-band observations ``t_obs``
+        and ``y_obs`` (same time origin as ``x``) and a ``title``.
+    out : str or path
+        Output file.
+    col_titles : list of str
+        One title per column.
+    row_labels : list of str
+        One label per row.
+    suptitle : str
+        Figure title.
+    ylabel : str
+        Y-axis label.
+    obs_labels : list of str
+        Legend label of the observations, one per column (the reference band
+        can differ between studies).
+    xlabel : str, default "time since start (days)"
+        X-axis label.
+    figsize : tuple of float, optional
+        Figure size in inches. Defaults to ``(5.6 ncol, 2.5 nrow + 0.8)``.
+    sharey_row : bool, default True
+        Share the y range across each row.
+    sizes : dict, optional
+        Font sizes that override the defaults (see ``plot_order_panels``).
+    sharex : bool or "col", default True
+        Share the x range across all panels. Pass ``"col"`` when a column is
+        shown over a different span, and give that span in its title.
+    sharey : bool or str, optional
+        Overrides ``sharey_row``; takes anything ``plt.subplots`` takes. Pass
+        ``"col"`` when a column shows one process under different designs.
+    legend_anchor : tuple of float, default (0.5, 0.918)
+        Figure coordinates of the legend.
+
+    Returns
+    -------
+    str or path
+        ``out``.
     """
     import matplotlib
     matplotlib.use("Agg")

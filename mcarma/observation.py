@@ -17,47 +17,47 @@ import numpy as np
 
 class ObservationData:
     """
-    Precomputed per-observation matrices for Kalman filtering.
+    A multiband light curve, with the per-observation matrices the Kalman filter
+    uses.
 
-    Stores the raw time series alongside the band selector matrices C_list
-    and observation noise matrices R_list, so that t_obs, y_obs, and d do
-    not need to be passed separately throughout the fitting pipeline.
+    Each observation is one band at one time. The state vector is lag-major,
+    ``Z = [Z_0 (d), Z_1 (d), ..., Z_{p-1} (d)]``, so band b at lag 0 is state
+    index b. The band selector ``C_k`` is a (1, d) row with a 1 at the band of
+    observation k; ``kalman.loglik`` multiplies it by H.
 
-    State layout is lag-major: the state vector is
-        Z = [Z_0(d), Z_1(d), ..., Z_{p-1}(d)]
-    where d is the number of bands. Band b at lag 0 occupies state index b.
-
-    The band selector C_k is a (1, d) matrix with C_k[0, b_k] = 1, picking
-    band b_k from the lag-0 block. The full effective observation matrix
-        C_eff = C_k @ H   shape (1, d*p)
-    is formed in kalman.py by multiplying with the MA matrix H.
+    Parameters
+    ----------
+    t_obs : array_like of float, shape (n,)
+        Observation times, sorted (e.g. MJD).
+    y_obs : array_like of float, shape (n,)
+        Observed values (magnitudes or fluxes, not centered).
+    band : array_like of int, shape (n,)
+        Band index of each observation, in ``0, ..., d-1``.
+    R : array_like of float, shape (n,)
+        Measurement-noise variance of each observation (the squared error bar).
+    d : int
+        Number of bands.
 
     Attributes
     ----------
-    t_obs  : (n,) float array, observation times
-    y_obs  : (n,) float array, scalar observations
-    d      : int, number of bands
-    n      : int, number of observations
-    band   : (n,) int array, band index at each observation
-    C_list : list of n (1, d) band selector matrices
-    R_list : list of n (1, 1) observation noise variance matrices
+    t_obs : ndarray of shape (n,)
+        Observation times.
+    y_obs : ndarray of shape (n,)
+        Observed values.
+    band : ndarray of int, shape (n,)
+        Band index of each observation.
+    d : int
+        Number of bands.
+    n : int
+        Number of observations.
+    C_list : list of ndarray
+        n band-selector rows, each shape (1, d).
+    R_list : list of ndarray
+        n measurement-noise variances, each shape (1, 1).
     """
 
     def __init__(self, t_obs, y_obs, band, R, d):
-        """
-        Parameters
-        ----------
-        t_obs : (n,) float array
-            Sorted observation times.
-        y_obs : (n,) float array
-            Scalar observations (raw, not centred).
-        band  : (n,) int array
-            Band index at each observation, values in {0, ..., d-1}.
-        R     : (n,) float array
-            Observation noise variance at each observation.
-        d     : int
-            Number of bands.
-        """
+        # Parameters are documented in the class docstring.
         self.t_obs = np.asarray(t_obs, dtype=float)
         self.y_obs = np.asarray(y_obs, dtype=float)
         self.band  = np.asarray(band,  dtype=int)
@@ -83,15 +83,15 @@ class ObservationData:
 
         Parameters
         ----------
-        t_obs : (n,) float array
+        t_obs : float ndarray of shape (n,)
             Observation times (any order).
-        mag, mag_err : (n,) float arrays
+        mag, mag_err : float ndarray of shape (n,)
             Magnitudes and their one-sigma errors.
-        band : (n,) int array
+        band : int ndarray of shape (n,)
             Band index of each observation, values in {0, ..., d-1}.
         d : int, optional
             Number of bands; defaults to ``max(band) + 1``.
-        system : {"pogson", "sdss_asinh"}
+        system : Literal["pogson", "sdss_asinh"]
             Magnitude system; SDSS photometry is ``"sdss_asinh"``.
         band_names : sequence of str, optional
             Filter name of each band index (e.g. ``"ugriz"``); needed for
@@ -100,7 +100,7 @@ class ObservationData:
             Divide each band by its mean flux (recommended; see
             `mcarma.photometry.normalize_bands`). When False the data are in
             microjansky.
-        m_ref : (n,) float array, optional
+        m_ref : float ndarray of shape (n,), optional
             Magnitudes at which the flux-error derivative is evaluated.
 
         Returns

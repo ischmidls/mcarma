@@ -55,17 +55,29 @@ LADDER = ("jax_multi", "jax_local", "kalman_local", "nelder_mead")
 
 
 def plain_ll(theta, data, p, q, slopes=None):
-    """The ordinary log-likelihood: no penalty, no hinge, no diagonal loading.
+    """
+    The ordinary log-likelihood: no penalty, no hinge, no diagonal loading.
 
-    This is the one scoring function. Every number the ladder compares comes
-    from here, so no comparison is ever made across two different functions.
+    Every number the stage-2 ladder compares comes from this function.
 
-    ``slopes`` is part of the objective, not a preprocessing detail: under
-    --slopes-in-likelihood the per-band trend is estimated jointly rather than
-    subtracted first, so a score taken without it is a DIFFERENT function. It
-    defaults to None because the simulation study has no trends, but the real
-    Stripe 82 path does, and dropping it there would silently reintroduce the
-    cross-function comparison this module exists to eliminate.
+    Parameters
+    ----------
+    theta : ndarray
+        Parameter vector ``[AR | MA | Cholesky | mu]``.
+    data : ObservationData
+        The light curve.
+    p : int
+        AR order.
+    q : int
+        MA order.
+    slopes : ndarray of shape (d,), optional
+        Per-band slopes of a known linear trend. These are part of the
+        likelihood, so pass the same slopes as the fit (None means no trend).
+
+    Returns
+    -------
+    float
+        The log-likelihood.
     """
     try:
         v = float(-neg_loglik(np.asarray(theta, float), data, p, q,
@@ -76,10 +88,32 @@ def plain_ll(theta, data, p, q, slopes=None):
 
 
 def plain_grad_norm(theta, data, p, q, use_jax=True, slopes=None):
-    """Sup-norm of the ordinary-likelihood gradient at ``theta``.
+    """
+    Sup-norm of the gradient of the ordinary log-likelihood at ``theta``.
 
-    Evidence for the stationarity claim, reported rather than enforced, so it
-    returns NaN instead of raising when no gradient is available.
+    Reported as evidence of stationarity, not enforced, so it returns NaN
+    instead of raising when no gradient can be computed.
+
+    Parameters
+    ----------
+    theta : ndarray
+        Parameter vector ``[AR | MA | Cholesky | mu]``.
+    data : ObservationData
+        The light curve.
+    p : int
+        AR order.
+    q : int
+        MA order.
+    use_jax : bool, default True
+        Use the JAX gradient where the order supports it, else finite
+        differences.
+    slopes : ndarray of shape (d,), optional
+        Per-band slopes of a known linear trend. None means no trend.
+
+    Returns
+    -------
+    float
+        ``max |gradient|``, or NaN.
     """
     theta = np.asarray(theta, float)
     if use_jax:
@@ -304,51 +338,80 @@ def finish_mle(data, p, q, theta_start, ll_start=None, seed=0, maxiter=1000,
                use_jax_grad=True, ma_above_ar=False, fit_kwargs=None,
                tol=1e-8, gtol_rel=1e-4, nm_maxiter=4000, attempts=None,
                precondition=None, slopes=None, parallel=False):
-    """Optimize the ordinary likelihood from ``theta_start`` until it converges
-    to a point at least as good as the start.
+    """
+    Maximize the ordinary likelihood from ``theta_start`` (stage 2).
 
-    An attempt is accepted when it satisfies both halves of what makes a point
-    an MLE of the ordinary likelihood:
+    Runs a ladder of optimizers in order and stops at the first accepted one.
+    An attempt is accepted when it is
 
-    * not worse than the start, ``ll >= ll_start - tol``; and
-    * stationary, ``grad_norm <= gtol_rel * max(1, |ll|)``, on the ordinary
+    * not worse than the start: ``ll >= ll_start - tol``; and
+    * stationary: ``grad_norm <= gtol_rel * max(1, |ll|)``, on the ordinary
       likelihood's own gradient.
 
-    Stationarity is tested directly rather than read off scipy's ``success``
-    flag. BFGS reports ``success=False`` whenever its line search ends on
-    precision loss, which is routine here and happens at points whose gradient
-    sup-norm is order 1e-4; gating on the flag would push nearly every fit down
-    to the derivative-free rung for no reason. The flag is still recorded in the
-    trail, it just does not decide anything.
+    Stationarity is tested directly, not read off scipy's ``success`` flag:
+    BFGS reports failure whenever its line search ends on precision loss, which
+    happens here at points whose gradient sup-norm is about 1e-4. The flag is
+    recorded in the trail but decides nothing.
 
-    ``precondition="curvature"`` reparameterizes the search by the curvature
-    diagonal (see fit.curvature_scales). It only bites on the rungs that run the
-    JAX objective, which is where the iteration budget is actually spent, and it
-    changes nothing about the acceptance test: ``ll`` and ``grad_norm`` are both
-    still measured on the ordinary likelihood in theta coordinates.
+    Parameters
+    ----------
+    data : ObservationData
+        The light curve.
+    p : int
+        AR order.
+    q : int
+        MA order.
+    theta_start : ndarray
+        Starting point, normally the stage-1 estimate.
+    ll_start : float, optional
+        Ordinary log-likelihood at ``theta_start``; computed if None.
+    seed : int, default 0
+        Seed for the restarts inside the rungs.
+    maxiter : int, default 1000
+        Iteration limit of each gradient-based rung.
+    use_jax_grad : bool, default True
+        Use the JAX gradient where the order supports it.
+    ma_above_ar : bool, default False
+        Start new MA zeros above the AR pole frequency.
+    fit_kwargs : dict, optional
+        Extra keyword arguments for ``mcarma.fit.fit`` in the first rung; later
+        rungs override only what they must.
+    tol : float, default 1e-8
+        Allowed drop below ``ll_start`` for an accepted attempt.
+    gtol_rel : float, default 1e-4
+        Relative gradient tolerance of the stationarity test.
+    nm_maxiter : int, default 4000
+        Iteration limit of the Nelder-Mead rung.
+    attempts : sequence of str, optional
+        Rungs to run, from ``("jax_multi", "jax_local", "kalman_local",
+        "nelder_mead")``. None runs all four in that order; an empty tuple runs
+        none and reports the start.
+    precondition : Literal["curvature"] or None, optional
+        Rescale the search by the diagonal of the Hessian (see
+        ``fit.curvature_scales``). Only the JAX rungs use it; the acceptance
+        test is still on the ordinary likelihood in theta coordinates.
+    slopes : ndarray of shape (d,), optional
+        Per-band slopes of a known linear trend. May also be given as a
+        ``slopes`` key in ``fit_kwargs``; this argument wins. Every rung and
+        every score uses the same value.
+    parallel : bool, default False
+        Start every rung at once in its own process and read them back in
+        ladder order. Rungs still running when one is accepted are stopped.
 
-    ``fit_kwargs`` are the stage-2 settings production already uses; the first
-    attempt runs them unchanged, later attempts override only what has to
-    change. Returns a dict with the winning ``theta`` and ``ll``, the
-    ``attempt`` that produced it, a ``converged`` flag, ``grad_norm`` and
-    ``grad_norm_start`` (the ordinary likelihood's gradient sup-norm at the
-    finish and at the starting point), and a ``trail`` listing every attempt
-    with its ordinary log-likelihood, gradient norm and scipy flag.
+    Returns
+    -------
+    dict
+        ``theta`` and ``ll`` of the winner; ``attempt``, the rung that produced
+        it; ``converged``; ``ll_start``; ``grad_norm`` and ``grad_norm_start``
+        (gradient sup-norm at the finish and at the start); ``trail``, every
+        attempt with its log-likelihood, gradient norm and scipy flag; and
+        ``fit_result``, the winning rung's ``fit`` result (None for Nelder-Mead).
 
-    ``ll`` is always at least the ordinary likelihood at ``theta_start``,
-    because the start stays in as the last candidate. What changes relative to
-    the old rule is that the start is only *returned* when every attempt
-    failed, and that case comes back ``converged=False`` rather than being
-    called an MLE.
-
-    ``slopes`` is part of the objective, not a preprocessing step. Under
-    --slopes-in-likelihood the per-band trend is estimated jointly with
-    everything else, so a likelihood taken without it is a different function.
-    It may be passed explicitly or as a ``slopes`` key inside ``fit_kwargs``;
-    the explicit argument wins, and either way the one value is used by every
-    rung and by the scoring calls, so the ladder cannot end up comparing two
-    different functions. It defaults to None because the simulation study has
-    no trends.
+    Notes
+    -----
+    ``ll`` is never below the likelihood at ``theta_start``, because the start
+    stays in as the last candidate. The start is returned only when every
+    attempt failed, and then ``converged`` is False.
     """
     theta_start = np.asarray(theta_start, float)
 

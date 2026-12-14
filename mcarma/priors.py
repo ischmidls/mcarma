@@ -12,24 +12,44 @@ import numpy as np
 
 
 def sigma_softbox(y, band, d, lam, ceiling_mult, onesided=True, floor_mult=1e-4):
-    """Per-band Sigma soft-box prior kwargs from the (centered) data.
+    """
+    Per-band soft-box prior on the driving variances, built from the data.
 
-    Data-driven one-sided log-normal soft-box on the Cholesky log-diagonal of the
-    process-noise covariance Sigma. Floor center ``c_b = 2*log(floor_mult*sd_b)``,
-    ceiling center ``2*log(ceiling_mult*sd_b)``; the penalty is flat between them.
-    ``sd_b`` is the per-band empirical std of the (centered) series ``y``, with a
-    global-scatter fallback for bands with <2 points so ``c_b`` is always finite.
+    A one-sided log-normal soft box on the Cholesky log-diagonal
+    ``log Sigma_bb``. The floor center is ``2 log(floor_mult sd_b)`` and the
+    ceiling center ``2 log(ceiling_mult sd_b)``, where ``sd_b`` is the sample
+    standard deviation of band b in ``y`` (with the pooled scatter as a fallback
+    for bands with fewer than 2 points). The penalty is flat between them.
 
-    floor_mult was historically 0.1, which floors the LATENT driving variance at
-    (0.1*sd_obs)^2 -- conflating driving variance with OBSERVED variance. For a slow
-    AR the observed (stationary) variance is the driving variance amplified by the
-    integration gain, so the true driving variance is orders of magnitude smaller; a
-    0.1 floor then penalized slow truths by thousands of nats and drove the (2,1)
-    collapse. floor_mult=1e-4 keeps only an anti-Sigma->0 numerical guard while
-    admitting slow truths.
+    The floor only guards against ``Sigma -> 0``. The driving variance of a slow
+    AR process is much smaller than the observed variance, so a high floor
+    (the old ``floor_mult = 0.1``) penalizes slow truths.
 
-    Returns only the ``chol_ridge_*`` keys (``{}`` when ``lam<=0``); the caller merges
-    in ``ar_band_lambda``/``ma_band_lambda``/``ar_damping_lambda`` etc. as before.
+    Parameters
+    ----------
+    y : ndarray of shape (n,)
+        Centered observations.
+    band : ndarray of int, shape (n,)
+        Band index of each observation.
+    d : int
+        Number of bands.
+    lam : float
+        Strength of the box walls. 0 or less returns an empty dict.
+    ceiling_mult : float
+        Ceiling of each band's driving standard deviation, in units of ``sd_b``.
+    onesided : bool, default True
+        Penalize only outside the box. False gives a Gaussian prior centered on
+        the floor.
+    floor_mult : float, default 1e-4
+        Floor of each band's driving standard deviation, in units of ``sd_b``.
+
+    Returns
+    -------
+    dict
+        The ``chol_ridge_lambda``, ``chol_ridge_center``, ``chol_ridge_onesided``
+        and ``chol_ridge_center_hi`` keyword arguments of ``fit`` and
+        ``build_objective`` (empty when ``lam <= 0``). Merge in the band and
+        damping priors yourself.
     """
     if lam <= 0.0:
         return {}

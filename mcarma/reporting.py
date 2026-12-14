@@ -24,7 +24,24 @@ import numpy as np
 
 
 def chol_theta_to_sigma(theta_chol, d):
-    """Recover L and Sigma from packed theta_chol (log-variance convention)."""
+    """
+    Rebuild the Cholesky factor and Sigma from the packed Cholesky block of theta.
+
+    Parameters
+    ----------
+    theta_chol : array_like of shape (d (d + 1) / 2,)
+        The Cholesky block of theta, in ``np.tril_indices(d)`` order. Diagonal
+        entries are stored as ``log L_ii^2``; off-diagonal entries are stored raw.
+    d : int
+        Number of bands.
+
+    Returns
+    -------
+    L : ndarray of shape (d, d)
+        Lower-triangular Cholesky factor with positive diagonal.
+    Sigma : ndarray of shape (d, d)
+        Driving covariance ``L @ L.T``.
+    """
     L = np.zeros((d, d))
     rows, cols = np.tril_indices(d)
     n_chol = d * (d + 1) // 2
@@ -40,14 +57,14 @@ def sigma_to_var_corr(Sigma):
 
     Parameters
     ----------
-    Sigma : ndarray, shape (d, d)
+    Sigma : ndarray of shape (d, d)
         Covariance of the Wiener drivers, e.g. ``fit(...)["Sigma"]``.
 
     Returns
     -------
-    var : ndarray, shape (d,)
+    var : ndarray of shape (d,)
         Driving variance of each band, the diagonal of ``Sigma``.
-    corr : ndarray, shape (d, d)
+    corr : ndarray of shape (d, d)
         Driving correlations ``rho_jl = Sigma_jl / sqrt(Sigma_jj Sigma_ll)``.
     """
     var  = np.diag(Sigma)
@@ -67,12 +84,12 @@ def coherence(Sigma):
 
     Parameters
     ----------
-    Sigma : ndarray, shape (d, d)
+    Sigma : ndarray of shape (d, d)
         Covariance of the Wiener drivers.
 
     Returns
     -------
-    ndarray, shape (d, d)
+    ndarray of shape (d, d)
         ``gamma^2_jl``, with ones on the diagonal.
     """
     return sigma_to_var_corr(np.asarray(Sigma, float))[1] ** 2
@@ -168,16 +185,33 @@ def chol_jacobian(theta_chol, d):
 
 def propagate_sigma_se(theta_chol, cov_theta_chol, d):
     """
-    Delta-method SEs for unique Sigma entries given Hessian-based
-    covariance of theta_chol.
+    Delta-method standard errors for the entries of Sigma.
+
+    Maps the covariance of the packed Cholesky block of theta to Sigma with the
+    Jacobian of ``theta_chol -> vech(Sigma)`` (``chol_jacobian``).
+
+    Parameters
+    ----------
+    theta_chol : array_like of shape (d (d + 1) / 2,)
+        The Cholesky block of the fitted theta (see ``chol_theta_to_sigma``).
+    cov_theta_chol : ndarray of shape (d (d + 1) / 2, d (d + 1) / 2)
+        Covariance of ``theta_chol``, usually the matching block of the inverse
+        Hessian from ``standard_errors``.
+    d : int
+        Number of bands.
 
     Returns
     -------
-    Sigma      : (d, d)
-    se_sigma   : (d, d) symmetric, SE of each Sigma entry
-    var_sigma  : variance
-    se_var     : SE of per-band variances (diagonal of Sigma)
-    corr       : correlation matrix
+    Sigma : ndarray of shape (d, d)
+        Driving covariance at ``theta_chol``.
+    se_sigma : ndarray of shape (d, d)
+        Symmetric matrix of standard errors, one per entry of Sigma.
+    var_sigma : ndarray of shape (d,)
+        Driving variance of each band, the diagonal of Sigma.
+    se_var : ndarray of shape (d,)
+        Standard error of each entry of ``var_sigma``.
+    corr : ndarray of shape (d, d)
+        Correlation matrix of the drivers, from ``sigma_to_var_corr``.
     """
     J = chol_jacobian(theta_chol, d)
     cov_sigma_vec = J @ cov_theta_chol @ J.T   # (n_chol, n_chol)
