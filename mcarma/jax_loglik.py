@@ -205,7 +205,7 @@ def build_objective(data, p, q, slopes=None,
     mab = float(ma_band_lambda or 0.0)
     ard = float(ar_damping_lambda or 0.0)
     corr_lambda = float(corr_ridge_lambda or 0.0)
-    # Diagonal loading (Zhirui 2026-08-13): a MODEL regularizer, not a penalty.
+    # Diagonal loading: a MODEL regularizer, not a penalty.
     # Replaces the driving covariance V with V + dl_lambda*mean(diag(V))*I inside
     # the likelihood, lifting the smallest eigenvalue off the near-singular cross-
     # band boundary. Relative (mean-diagonal) scaling makes dl_lambda dimensionless
@@ -365,7 +365,7 @@ def build_objective(data, p, q, slopes=None,
             else:
                 dev = logvar - cr_center
                 pen = pen + 0.5 * cr_lambda * jnp.sum(dev * dev)
-        # ---- cross-band correlation ridge (Zhirui 2026-08-11) ----
+        # ---- cross-band correlation ridge ----
         # Shrinks the OFF-diagonal correlations of Sigma toward zero, pulling the
         # fit away from the near-singular cross-band corner that carries the
         # +rho over-estimation. Mirror of fit.py neg_loglik; the only correlation-

@@ -1,11 +1,8 @@
 """Canonical prior constructors shared by every MCARMA driver.
 
-Historically each driver (fits/process_quasars/process_quasars.py, the sim study
-fits/21sim/sim_study.py, and the LSST-downsample fits/21sim/fit_lsst_downsample.py)
-carried its OWN inline copy of the Sigma soft-box construction. That is exactly
-the kind of duplication that let a factor-of-2 floor bug live in one copy while the
-others were fixed (see the memory node mv-coverage-fix-options). This module is the
-single source of truth; the drivers import from here.
+Every driver (real data, simulation study, LSST) builds the Sigma soft-box from
+here. Separate inline copies once let a factor-of-2 floor bug live in one copy
+while the others were fixed; this module is the single source of truth.
 
 Only the pure Sigma soft-box lives here. The AR/MA-band and AR-damping penalties are
 independent priors the caller merges into the same ``prior_kwargs`` dict; keeping them
@@ -29,7 +26,7 @@ def sigma_softbox(y, band, d, lam, ceiling_mult, onesided=True, floor_mult=1e-4)
     integration gain, so the true driving variance is orders of magnitude smaller; a
     0.1 floor then penalized slow truths by thousands of nats and drove the (2,1)
     collapse. floor_mult=1e-4 keeps only an anti-Sigma->0 numerical guard while
-    admitting slow truths (see memory mcarma-21-collapse-rootcause).
+    admitting slow truths.
 
     Returns only the ``chol_ridge_*`` keys (``{}`` when ``lam<=0``); the caller merges
     in ``ar_band_lambda``/``ma_band_lambda``/``ar_damping_lambda`` etc. as before.

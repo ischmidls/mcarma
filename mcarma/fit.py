@@ -134,8 +134,8 @@ def prepare_initial_params(data, p, q, random_state=None,
       decay rate ``|Re lambda| = zeta * omega_n`` must be at least
       ``delta_min = 1/(c_span * T_span)`` (the 2c prior). This is imposed by
       clamping the lower zeta to ``max(zeta_range[0], delta_min/omega_n)``.
-      Initialization and regularization therefore use ONE constraint set
-      (Zhirui, 6/26): the band prior 2b on ``omega_n`` and the damping floor 2c
+      Initialization and regularization therefore use ONE constraint set:
+      the band prior 2b on ``omega_n`` and the damping floor 2c
       on ``|Re lambda|``. (The previous init used different rules -- a 3-period
       floor ``|Re lambda| >= 3/T`` and a persistence ceiling
       ``|Re lambda| <= -log(rho_min)/dt`` -- which matched neither the prior's
@@ -283,7 +283,7 @@ def prepare_initial_params(data, p, q, random_state=None,
             band_omega_n.append(r)   # treat as omega_n for MA purposes
 
         # Quadratic AR factors: (omega_n, zeta) drawn under the SAME constraint
-        # set the penalty regularizes (Zhirui 6/26: one constraint set for
+        # set the penalty regularizes (one constraint set for
         # regularization AND initialization). Both constraints are shared with
         # neg_loglik's priors, not re-invented here:
         #   (2b) band prior  -> pole modulus omega_n in [omega_n_min, omega_n_max]
@@ -600,7 +600,7 @@ def _observational_identifiability(theta_carma, data, p, q,
 
     # Observable-band walls (unchanged convention).  No Nyquist cap here:
     # capping omega_n at the Nyquist limit inside fit.py is the regression that
-    # previously broke recovery of legitimately fast true modes (mu_b_diag_memo).
+    # previously broke recovery of legitimately fast true modes.
     # The aliasing fix is instead in _ar_root_magnitudes, which now measures the
     # root *modulus* |root| (= omega_n for an under-damped factor) rather than the
     # real part a1/2, so a weakly-damped aliased mode (|root| >> omega_max) is
@@ -730,8 +730,8 @@ def _band_prior_neglogp(theta_carma, data, p, q,
 def _damping_anticancel_neglogp(theta_carma, data, p, q,
                                 damp_lambda=0.0, cancel_lambda=0.0,
                                 c_cadence=0.3, c_span=0.2):
-    """Soft log-priors closing the two Axis-A gaps of the observable-band prior
-    (novus memo §8.3): a damping / marginal-stability FLOOR on AR poles, and a
+    """Soft log-priors closing two gaps of the observable-band prior:
+    a damping / marginal-stability FLOOR on AR poles, and a
     pole-zero ANTI-CANCELLATION separation prior.
 
     The band prior keys on |root| = omega_n, so it cannot see a pole driven
@@ -973,7 +973,7 @@ def neg_loglik(theta, data, p, q, slopes=None,
         prior is used INSTEAD of the hinge, so the two are never double-counted.
 
     ar_damping_lambda, pole_zero_lambda : float or None, default None
-        Strengths of the Axis-A §8.3 priors that close the two gaps of the
+        Strengths of the two priors that close the gaps of the
         observable-band prior (see ``_damping_anticancel_neglogp``).
         ``ar_damping_lambda`` is a one-sided log-floor on AR-pole damping
         ``|Re lambda_k|`` (penalising poles driven toward the imaginary axis /
@@ -1005,7 +1005,7 @@ def neg_loglik(theta, data, p, q, slopes=None,
 
         F, G, H, Sigma = build_state_space(ar_factors, ma_factors, Sigma, d, p, q)
 
-        # Optional diagonal loading (Zhirui 2026-08-13): a MODEL regularizer (not a
+        # Optional diagonal loading: a MODEL regularizer (not a
         # penalty). Replace the driving covariance with Sigma + lam*mean(diag)*I
         # inside the likelihood, lifting the smallest eigenvalue off the near-
         # singular cross-band boundary. Relative (mean-diagonal) scaling keeps
@@ -1040,7 +1040,7 @@ def neg_loglik(theta, data, p, q, slopes=None,
                 c_cadence=0.7, c_span=0.2,
             )
 
-        # Axis-A §8.3 priors: AR-pole damping floor + MA/AR pole-zero
+        # AR-pole damping floor + MA/AR pole-zero
         # anti-cancellation. Added on top of whichever band prior is active;
         # both default off (None/0) so behaviour is unchanged for old callers.
         if ar_damping_lambda or pole_zero_lambda:
@@ -1073,8 +1073,7 @@ def neg_loglik(theta, data, p, q, slopes=None,
             # double-counted the already-doubled param (-> 4*log L_bb) and made the
             # nominal 1e-4*sd floor bind ~100x too high in L_bb, clamping
             # well-identified small trailing-Cholesky diagonals at high rho and
-            # collapsing multivariate coverage (0.96 -> 0.30). See memory
-            # mv-coverage-fix-options / the sigma-floor-factor2-bug.
+            # collapsing multivariate coverage (0.96 -> 0.30).
             n_ar = d * p
             n_ma = d * q
             chol_block = theta_carma[n_ar + n_ma:]
@@ -1106,7 +1105,7 @@ def neg_loglik(theta, data, p, q, slopes=None,
                 dev = logvar - center
                 ridge = 0.5 * chol_ridge_lambda * np.sum(dev ** 2)
 
-        # Cross-band correlation ridge (Zhirui 2026-08-11). Shrinks the OFF-
+        # Cross-band correlation ridge. Shrinks the OFF-
         # diagonal correlations of the innovation covariance toward zero, i.e.
         # pulls the fitted Sigma away from the near-singular cross-band corner
         # that carries the +0.02..+0.03 rho over-estimation. This is the only
@@ -1601,9 +1600,8 @@ def fit(data, p, q=0, n_restarts=20, method="BFGS",
                 # estimation exists to remove. This keeps a single fit() call
                 # self-consistent; it is NOT a claim about what AICc should
                 # score. Under the two-stage estimator loading is applied in
-                # the penalized stage only and dropped for the plain-MLE finish
-                # (user directive 2026-08-20), so the scored optimum is the
-                # unloaded one. See fit_extra_s2 in fits/21sim/sim_study.py.
+                # the penalized stage only and dropped for the plain-MLE finish,
+                # so the scored optimum is the unloaded one (mcarma.stage2).
                 if diag_load_lambda and diag_load_lambda > 0.0:
                     Sig = Sig + diag_load_lambda * (np.trace(Sig) / d) * np.eye(d)
 

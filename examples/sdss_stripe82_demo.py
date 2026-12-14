@@ -8,8 +8,7 @@ spectral density (PSD) of each band.
 
 This is the "SDSS demo / appendix" for the shipped package — it exercises the
 public API end-to-end on the bundled example object (examples/data/1000679, a
-5-band ugriz light curve) with no dependency on the research tree
-(fits/, HPC). `mcarma.fit` is the two-stage estimator the papers report:
+5-band ugriz light curve) with no dependency on the research code or a cluster. `mcarma.fit` is the two-stage estimator the papers report:
 a penalized stage 1 to find a starting point, then the ordinary likelihood.
 
 Timing: `--quick` (the (1,0) fit alone) is the fastest; the full

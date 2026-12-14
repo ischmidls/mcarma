@@ -70,8 +70,8 @@ alone; lowering `--n-restarts` gives a rougher, faster look.
 ## Bundled data
 
 `examples/data/1000679` is one SDSS Stripe 82 quasar, ugriz, 307 measurements
-across five filters over 3337 days (64 of them in r). It was copied from
-`fits/QSO_S82/`, where the other 9257 objects of the sample live.
+across five filters over 3337 days (64 of them in r), from the Stripe 82 quasar light
+curves released by MacLeod et al.
 
 `examples/stripe82.py` holds the pieces the three scripts share: the file
 format and the AICc parameter count. It is
@@ -79,7 +79,7 @@ example scaffolding, not part of the public API.
 
 ## Demo versus production
 
-These examples fit one object. The real pipeline (`fits/process_quasars/`) fits
+These examples fit one object. The pipeline behind the papers fits
 hundreds as a SLURM array and adds a standard-error pass (Hessian and
 parametric bootstrap). The modeling is
 the same; the scale is not.

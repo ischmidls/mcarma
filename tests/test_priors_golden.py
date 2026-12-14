@@ -1,9 +1,9 @@
 """Golden regression: mcarma.priors.sigma_softbox must reproduce, bit-for-bit, the
 three legacy inline Sigma soft-box constructions it replaces --
 
-  * fits/process_quasars/process_quasars.py:312-342   (real data; onesided default False)
-  * fits/21sim/sim_study.py:136-169 build_sigma_softbox (bigindep sim; onesided True)
-  * fits/21sim/fit_lsst_downsample.py:277-296          (LSST; onesided hardcoded True)
+  * the real-data driver          (onesided default False)
+  * the simulation-study driver   (onesided True)
+  * the LSST-downsample driver    (onesided hardcoded True)
 
 The legacy bodies are frozen below as *_legacy references. If sigma_softbox ever drifts
 from any of them, this fails. Run: PYTHONUTF8=1 python -m pytest tests/test_priors_golden.py

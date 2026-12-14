@@ -1,4 +1,4 @@
-"""Guard on the cross-band correlation ridge (Zhirui 2026-08-11), the only penalty
+"""Guard on the cross-band correlation ridge, the only penalty
 that touches the OFF-diagonal correlations of the innovation covariance Sigma.
 
 Three things are asserted, on both objective paths (numpy fit.neg_loglik and the JAX

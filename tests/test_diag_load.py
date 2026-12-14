@@ -1,4 +1,4 @@
-"""Guard on cross-band diagonal loading (Zhirui 2026-08-13), the alternative to the
+"""Guard on cross-band diagonal loading, the alternative to the
 correlation ridge. Unlike the ridge this is a MODEL regularizer, not an additive
 penalty term: the innovation covariance V is replaced by V + lam*mean(diag(V))*I
 INSIDE the likelihood (state-space P0 / transitions / Kalman), lifting the smallest

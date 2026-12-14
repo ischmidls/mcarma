@@ -2,7 +2,7 @@
 
 Kept in the mcarma package (rather than the analysis layer) so that core
 routines -- e.g. the parametric bootstrap -- can center simulated data the same
-way the fit does, without importing upward from fits/.
+way the fit does.
 """
 import numpy as np
 

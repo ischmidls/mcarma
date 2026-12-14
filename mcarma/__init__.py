@@ -35,8 +35,7 @@ import logging as _logging
 
 # The library logs progress through the standard logging module and attaches no
 # handler of its own, so an application that has not configured logging sees
-# nothing. The research drivers in fits/ call logging.basicConfig, which is what
-# puts these lines back in the SLURM logs.
+# nothing. Call logging.basicConfig(level=logging.INFO) to see the progress lines.
 _logging.getLogger(__name__).addHandler(_logging.NullHandler())
 
 from .observation import ObservationData

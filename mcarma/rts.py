@@ -1,9 +1,8 @@
 """mcarma.rts -- refit-free RTS-smoother reconstruction helpers.
 
 Posterior reconstruction of a latent light curve on a dense grid, from a
-fitted-or-true CARMA state space plus the observed data.  Factored out of the
-per-corpus figure scripts (fits/21sim/rts_bigindep.py, fits/21sim/rts_lsst.py)
-so every reconstruction figure shares one code path: the +/-2 sigma band per
+fitted-or-true CARMA state space plus the observed data. Every reconstruction
+figure shares one code path: the +/-2 sigma band per
 reference band and the stacked-panel plot.  The state space (F, G, H, V) is
 built by the caller (from a flat Jones theta for the independent corpus, from
 the physical truth for the LSST corpus); this module only smooths and draws.
@@ -25,7 +24,6 @@ _OBS_MFC = "#d24b3a"
 # knows how wide the figure will be printed should override these: a label's
 # size on the page is its size here times the printed width over the canvas
 # width, so a figure drawn at 11 in and printed at 7 in loses a third of it.
-# See fits/21sim/figstyle.py, which inverts that ratio.
 _DEFAULT_SIZES = dict(suptitle=12.0, title=11.0, label=10.0, tick=10.0,
                       legend=9.0, annot=9.0)
 
