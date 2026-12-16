@@ -44,7 +44,10 @@ model parameters are identifiable.
 
 Releases from 0.3.0 on are archived on Zenodo, and each release has its own
 DOI. Cite the version you ran, which `mcarma.__version__` reports, with the DOI
-of that version's Zenodo record and the entry in `CITATION.cff`.
+of that version's Zenodo record and the entry in `CITATION.cff`. The DOI
+[10.5281/zenodo.25300339](https://doi.org/10.5281/zenodo.25300339) covers all
+versions and resolves to the latest; version 0.3.0, the one the ApJ paper cites,
+is [10.5281/zenodo.25300340](https://doi.org/10.5281/zenodo.25300340).
 
 ## Earlier work
 

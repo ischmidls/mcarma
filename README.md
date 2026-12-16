@@ -1,5 +1,7 @@
 # mcarma
 
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25300339.svg)](https://doi.org/10.5281/zenodo.25300339)
+
 Fit multivariate continuous-time autoregressive moving average (MCARMA) models
 jointly to irregularly sampled multi-band astronomical time series.
 

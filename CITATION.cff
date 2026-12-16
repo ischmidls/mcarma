@@ -2,6 +2,15 @@ cff-version: 1.2.0
 message: "If you use this software, please cite both the software and the papers below."
 title: "mcarma: multivariate continuous-time ARMA modeling of astronomical multi-band light curves"
 version: "0.3.0"
+date-released: "2026-12-16"
+doi: "10.5281/zenodo.25300339"
+identifiers:
+  - type: doi
+    value: "10.5281/zenodo.25300339"
+    description: "Concept DOI: all versions, resolves to the latest"
+  - type: doi
+    value: "10.5281/zenodo.25300340"
+    description: "Version 0.3.0, the version the ApJ paper cites"
 license: Apache-2.0
 type: software
 authors:
@@ -25,7 +34,7 @@ authors:
     orcid: "https://orcid.org/0000-0003-0334-8742"
     affiliation: "Department of Statistics, Pennsylvania State University"
     email: tak@psu.edu
-# TODO: add the journal details once accepted, and the software DOI (Zenodo).
+# TODO: add the journal details once accepted.
 preferred-citation:
   type: article
   title: "Beyond the Damped Random Walk: Multiband AGN Variability from SDSS to Rubin LSST"
