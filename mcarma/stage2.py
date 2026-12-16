@@ -41,7 +41,10 @@ import logging
 import numpy as np
 from scipy.optimize import minimize
 
-from .fit import fit, neg_loglik, curvature_scales_at
+from .penalized import fit, neg_loglik, curvature_scales_at
+
+# The public API: the names the docs site documents (tests/test_public_api.py).
+__all__ = ["finish_mle", "plain_grad_norm", "plain_ll"]
 
 _log = logging.getLogger(__name__)
 
@@ -375,7 +378,7 @@ def finish_mle(data, p, q, theta_start, ll_start=None, seed=0, maxiter=1000,
     ma_above_ar : bool, default False
         Start new MA zeros above the AR pole frequency.
     fit_kwargs : dict, optional
-        Extra keyword arguments for ``mcarma.fit.fit`` in the first rung; later
+        Extra keyword arguments for ``mcarma.penalized.fit`` in the first rung; later
         rungs override only what they must.
     tol : float, default 1e-8
         Allowed drop below ``ll_start`` for an accepted attempt.

@@ -49,6 +49,9 @@ from __future__ import annotations
 
 import numpy as np
 
+# The public API: the names the docs site documents (tests/test_public_api.py).
+__all__ = ["compute_gic"]
+
 
 def _bread_meat(data, p, q, theta, slopes=None, prior=None):
     """Return (loglik, J, K, g_lambda, n_obs) at ``theta``.

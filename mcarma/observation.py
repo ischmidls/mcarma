@@ -14,6 +14,9 @@ The class docstring below documents the state layout and the attributes.
 """
 import numpy as np
 
+# The public API: the names the docs site documents (tests/test_public_api.py).
+__all__ = ["ObservationData"]
+
 
 class ObservationData:
     """

@@ -74,6 +74,6 @@ def test_two_stage_wiring(monkeypatch):
 
 
 def test_fit_penalized_is_the_single_stage_optimizer():
-    from mcarma.fit import fit as single_stage
+    from mcarma.penalized import fit as single_stage
     assert mcarma.fit_penalized is single_stage
     assert mcarma.fit is estimate.fit

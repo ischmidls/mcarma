@@ -19,9 +19,12 @@ import warnings
 
 import numpy as np
 
-from mcarma.fit import neg_loglik
+from mcarma.penalized import neg_loglik
 from mcarma.reporting import chol_jacobian, chol_theta_to_sigma
 from mcarma.stage2 import PLAIN_PK
+
+# The public API: the names the docs site documents (tests/test_public_api.py).
+__all__ = ["mle_cov", "polished_cov", "standard_errors"]
 
 
 def _resolve_prior(prior_kwargs):
@@ -39,7 +42,25 @@ def _resolve_prior(prior_kwargs):
 # Hessian primitives
 # ===========================================================================
 def approx_hessian(func, x0, args=(), epsilon=None):
-    """Single-step central finite-difference Hessian of a scalar ``func``."""
+    """Single-step central finite-difference Hessian of a scalar ``func``.
+
+    Parameters
+    ----------
+    func : callable
+        ``func(x, *args)`` returns a float.
+    x0 : array_like of shape (n,)
+        Point at which the Hessian is taken.
+    args : tuple
+        Extra positional arguments passed to ``func``.
+    epsilon : float or None
+        Relative step; coordinate i moves by ``epsilon * max(|x0_i|, 1)``.
+        None uses ``eps**(1/3)`` (about 6e-6).
+
+    Returns
+    -------
+    ndarray of shape (n, n)
+        Symmetrized Hessian estimate.
+    """
     x0 = np.asarray(x0, dtype=float)
     n = x0.size
     if epsilon is None:
@@ -300,7 +321,10 @@ def extract_alpha11(theta, cov):
 
     theta stores log a_{i,j} (Jones form); for a single AR factor of order <=2
     the first polynomial coeff equals the first factor coeff. Delta-method SE
-    se(alpha) = alpha * se(log a). Log-scale value/SE returned for reference."""
+    se(alpha) = alpha * se(log a). Log-scale value/SE returned for reference.
+
+    ``theta`` is the packed parameter vector and ``cov`` its covariance matrix,
+    of shape (n_theta, n_theta); only ``cov[0, 0]`` is used."""
     log_a = float(theta[0])
     se_log = float(np.sqrt(max(cov[0, 0], 0.0)))
     raw = float(np.exp(log_a))
@@ -311,7 +335,11 @@ def extract_alpha11(theta, cov):
 def extract_b11(theta, cov, p, q, d):
     """b_{1,1} = first MA factor coeff of band 1 (q>=1 only). Band-1 MA log-coeff
     is theta[p*d]; raw = exp(theta[p*d]); delta-method SE = raw * se(log b).
-    Returns nan fields when q < 1."""
+    Returns nan fields when q < 1.
+
+    ``theta`` is the packed parameter vector, ``cov`` its covariance matrix of
+    shape (n_theta, n_theta), and ``p, q, d`` the AR order, MA order and number
+    of bands."""
     if q < 1:
         return {"log": np.nan, "log_se": np.nan, "raw": np.nan, "raw_se": np.nan}
     idx = p * d
@@ -326,9 +354,16 @@ def extract_rho12(theta, cov, p, q, d, diag_load_lambda=0.0):
     """rho_{12} = corr(Sigma)[0,1] with delta-method SE propagated through the
     Cholesky block of theta. Returns {"value", "se"}.
 
+    theta : ndarray of shape (n_theta,)
+        Packed parameter vector.
+    cov : ndarray of shape (n_theta, n_theta)
+        Covariance of ``theta``; only the Cholesky block is used.
+    p, q, d : int
+        AR order, MA order and number of bands (they locate the Cholesky block).
+
     diag_load_lambda : float, default 0.0
         When diagonal loading is active the likelihood is evaluated at the LOADED
-        covariance (fit.py neg_loglik / jax_loglik._state_space),
+        covariance (penalized.py neg_loglik / jax_loglik._state_space),
 
             Sigma_eff = Sigma + lam * (tr Sigma / d) * I,
 

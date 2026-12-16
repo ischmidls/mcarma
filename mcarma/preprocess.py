@@ -6,6 +6,9 @@ way the fit does.
 """
 import numpy as np
 
+# The public API: the names the docs site documents (tests/test_public_api.py).
+__all__ = ["center_bands"]
+
 
 def center_bands(t: np.ndarray, y: np.ndarray, band: np.ndarray) -> np.ndarray:
     """

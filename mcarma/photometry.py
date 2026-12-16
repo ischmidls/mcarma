@@ -39,6 +39,17 @@ Example
 """
 import numpy as np
 
+# The public API: the names the docs site documents (tests/test_public_api.py).
+__all__ = [
+    "AB_ZEROPOINT_UJY",
+    "flux_to_mag",
+    "loglik_offset",
+    "mag_to_flux",
+    "normalize_bands",
+    "rescale_sigma",
+    "SDSS_ASINH_B",
+]
+
 #: AB flux zero point, in microjansky (3631 Jy).
 AB_ZEROPOINT_UJY = 3631.0e6
 

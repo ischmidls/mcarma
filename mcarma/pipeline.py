@@ -18,9 +18,12 @@ The SE backend is selected by ``se``:
 """
 import numpy as np
 
-from mcarma.fit import fit
+from mcarma.penalized import fit
 from mcarma.model_utils import compute_aicc, count_params
 from mcarma.inference import standard_errors
+
+# Internal module: nothing here is public API (tests/test_public_api.py).
+__all__ = []
 
 
 def fit_and_score(data, p, q, *, warm_theta=None, prior_kwargs=None,
@@ -31,7 +34,11 @@ def fit_and_score(data, p, q, *, warm_theta=None, prior_kwargs=None,
     Parameters mirror what the drivers already pass: ``warm_theta`` and
     ``prior_kwargs`` go to ``fit`` alongside ``fit_kwargs`` (n_restarts, seed,
     maxiter, random_start_damping, pso_polish, ...) and ``use_jax`` (-> fit's
-    ``use_jax_grad``). ``n_obs`` defaults to ``data.n``.
+    ``use_jax_grad``). ``n_obs`` defaults to ``data.n``. ``se`` is the SE source:
+    ``"hess_inv_diag"`` reads the optimizer's inverse-Hessian diagonal, any other
+    value is passed to `mcarma.inference.standard_errors` as ``source``, together
+    with ``hess_method`` (``"rich"`` or ``"fd"``, the finite-difference method used
+    when JAX is not).
 
     Returns a dict: ``result`` (raw fit dict), ``theta``, ``ll`` (PURE), ``ll_pen``,
     ``k``, ``aicc``, ``success``, ``hess_inv``, ``se_theta``, ``cov``, ``pd``,

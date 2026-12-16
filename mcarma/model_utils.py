@@ -14,6 +14,14 @@ from typing import Optional, Tuple, List, Dict, Any
 from mcarma.observation import ObservationData
 from mcarma.kalman import loglik
 
+# The public API: the names the docs site documents (tests/test_public_api.py).
+__all__ = [
+    "build_higher_order_warm_theta",
+    "build_perband_warm_theta",
+    "compute_aicc",
+    "count_params",
+]
+
 _log = logging.getLogger(__name__)
 
 
@@ -79,6 +87,8 @@ def build_perband_warm_theta(
     seed: Optional[int] = None,
     slopes: Optional[np.ndarray] = None,
     ma_above_ar: bool = False,
+    use_jax_grad: bool = False,
+    fd_value: str = "numpy",
 ) -> Optional[np.ndarray]:
     """
     Warm start for a joint fit, from independent single-band fits.
@@ -111,13 +121,32 @@ def build_perband_warm_theta(
         single-band fit. None means no trend.
     ma_above_ar : bool, default False
         Start each MA zero above the AR pole frequency.
+    use_jax_grad : bool, default False
+        Fit each band with the JAX analytic gradient. The JAX objective has no
+        copy of the legacy hard hinge, so this also swaps the band prior for
+        the soft log-frequency prior at the stage-1 strengths
+        (``AR_BAND_LAMBDA``, ``MA_BAND_LAMBDA`` in ``mcarma.estimate``). False
+        keeps the finite-difference fit under the hinge, which reproduces
+        earlier results exactly.
+    fd_value : {"numpy", "jax"}, default "numpy"
+        Passed to ``fit`` when "jax": the finite-difference fit under the hinge
+        evaluates a compiled copy of ``neg_loglik`` (same prior, same search up
+        to rounding). Ignored when ``use_jax_grad`` is on.
 
     Returns
     -------
     ndarray or None
         The joint theta, or None if more than ``d // 2`` bands failed.
     """
-    from mcarma.fit import fit
+    from mcarma.penalized import fit
+
+    jax_kw = {}
+    if use_jax_grad:
+        from mcarma.estimate import AR_BAND_LAMBDA, MA_BAND_LAMBDA
+        jax_kw = dict(use_jax_grad=True, ar_band_lambda=AR_BAND_LAMBDA,
+                      ma_band_lambda=MA_BAND_LAMBDA)
+    elif fd_value != "numpy":
+        jax_kw = dict(fd_value=fd_value)
 
     rng = np.random.default_rng(seed)
     n_chol = d * (d + 1) // 2
@@ -155,7 +184,8 @@ def build_perband_warm_theta(
                           n_restarts=n_restarts,
                           seed=int(rng.integers(1 << 31)),
                           slopes=slopes_b,
-                          ma_above_ar=ma_above_ar)
+                          ma_above_ar=ma_above_ar,
+                          **jax_kw)
             theta_b = res["theta"]
             ar_parts.append(theta_b[:p].copy())
             if q > 0:
@@ -220,7 +250,7 @@ def build_higher_order_warm_theta(
     ndarray
         Theta of length ``count_params(d, p, q_higher)``.
     """
-    from mcarma.fit import prepare_initial_params_safe
+    from mcarma.penalized import prepare_initial_params_safe
 
     if q_higher <= q_lower:
         raise ValueError(
@@ -323,6 +353,15 @@ def compute_hessian_eigenvalues(
 
     Uses the same three‑tier strategy as check_hessian_pd.
     Returns sorted eigenvalues (ascending) or None if all tiers fail.
+
+    Parameters
+    ----------
+    data : ObservationData
+        The light curve the model was fitted to.
+    result : dict
+        Fit result with ``theta`` (and, for tier 1, the BFGS inverse Hessian).
+    verbose : bool
+        Log which tier succeeded.
     """
     theta = result.get("theta")
     if theta is None:
@@ -360,6 +399,13 @@ def check_hessian_pd(data: ObservationData, result: Dict[str, Any]) -> Optional[
     """
     Assess positive‑definiteness of the Hessian at the MLE using three tiers.
 
+    Parameters
+    ----------
+    data : ObservationData
+        The light curve the model was fitted to.
+    result : dict
+        Fit result, passed to `compute_hessian_eigenvalues`.
+
     Returns
     -------
     True  : Hessian is numerically positive definite
@@ -376,7 +422,21 @@ def check_hessian_pd(data: ObservationData, result: Dict[str, Any]) -> Optional[
 # Diagnostic plots (if matplotlib is available)
 # ---------------------------------------------------------------------------
 def kalman_innovations(data: ObservationData, result: Dict) -> np.ndarray:
-    """Compute standardised Kalman innovations for the fitted model."""
+    """Compute standardised Kalman innovations for the fitted model.
+
+    Parameters
+    ----------
+    data : ObservationData
+        The light curve the model was fitted to.
+    result : dict
+        Fit result with the state-space matrices ``F``, ``G``, ``H``, the
+        driving covariance ``Sigma`` and the band means ``mu``.
+
+    Returns
+    -------
+    ndarray of shape (n,)
+        Innovation divided by its predicted standard deviation, per observation.
+    """
     from mcarma.statespace import stationary_cov, transition_and_noise
 
     F, G, H_mat = result["F"], result["G"], result["H"]
@@ -424,7 +484,25 @@ def make_diagnostic_plots(
     y_raw: Optional[np.ndarray] = None,
     trend_info: Optional[List[Dict]] = None
 ) -> None:
-    """Save light curve + innovation scatter plot and ACF plot."""
+    """Save light curve + innovation scatter plot and ACF plot.
+
+    Parameters
+    ----------
+    data : ObservationData
+        The light curve the model was fitted to.
+    result : dict
+        Fit result, as for `kalman_innovations`.
+    p, q : int
+        AR and MA orders (used in titles).
+    out_prefix : str
+        Path prefix; writes ``{out_prefix}_innovations.png`` and
+        ``{out_prefix}_acf.png``.
+    y_raw : ndarray of shape (n,) or None
+        Observations before detrending; with ``trend_info`` the plot overlays
+        the fitted trend.
+    trend_info : list of dict or None
+        Per-band trend description read by ``eval_trend``.
+    """
     try:
         import matplotlib
         matplotlib.use("Agg")

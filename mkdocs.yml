@@ -75,5 +75,5 @@ nav:
       - Spectra and reporting: api/reporting.md
       - Uncertainty: api/uncertainty.md
       - Simulation and smoothing: api/simulation.md
-      - Likelihood internals: api/internals.md
+      - Advanced: api/advanced.md
   - Citing: citing.md

@@ -31,8 +31,11 @@ from mcarma.preprocess import center_bands
 from mcarma.model_utils import build_perband_warm_theta
 from mcarma.observation import ObservationData
 from mcarma.simulate import simulate
-from mcarma.fit import fit
+from mcarma.penalized import fit
 from mcarma.estimate import fit as fit_two_stage
+
+# The public API: the names the docs site documents (tests/test_public_api.py).
+__all__ = ["parametric_bootstrap_se", "subsampling_se"]
 
 _log = logging.getLogger(__name__)
 

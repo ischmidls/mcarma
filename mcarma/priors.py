@@ -10,6 +10,9 @@ out of ``sigma_softbox`` preserves the exact per-driver merge each currently per
 (and therefore byte-identical numbers -- see tests/test_priors_golden.py)."""
 import numpy as np
 
+# The public API: the names the docs site documents (tests/test_public_api.py).
+__all__ = ["sigma_softbox"]
+
 
 def sigma_softbox(y, band, d, lam, ceiling_mult, onesided=True, floor_mult=1e-4):
     """

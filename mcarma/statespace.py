@@ -164,6 +164,9 @@ import numpy as np
 from scipy.linalg import expm, solve_continuous_lyapunov
 from .optimizer_utils import project_pd
 
+# The public API: the names the docs site documents (tests/test_public_api.py).
+__all__ = ["stationary_cov", "transition_and_noise"]
+
 
 def transition_and_noise(F, G, V, dt,
                          lambda_max_real=None, P_stationary=None):

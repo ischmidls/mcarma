@@ -42,9 +42,9 @@ model parameters are identifiable.
 
 ## Software
 
-A Zenodo DOI will be added with the next release. Until then, cite the
-version you ran, which `mcarma.__version__` reports, using the entry in
-`CITATION.cff`.
+Releases from 0.3.0 on are archived on Zenodo, and each release has its own
+DOI. Cite the version you ran, which `mcarma.__version__` reports, with the DOI
+of that version's Zenodo record and the entry in `CITATION.cff`.
 
 ## Earlier work
 

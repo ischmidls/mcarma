@@ -17,7 +17,7 @@ Quick start
 `fit` is `mcarma.estimate.fit`: a penalized stage 1 that only finds a starting
 point, then the ordinary likelihood from there. Everything it reports comes
 from stage 2. The single-stage penalized optimizer is `fit_penalized`
-(`mcarma.fit.fit`); with its default arguments it applies a legacy hinge on the
+(`mcarma.penalized.fit`); with its default arguments it applies a legacy hinge on the
 AR/MA timescales, so it is not the papers' estimator unless you pass
 ``ar_band_lambda=0.0, ma_band_lambda=0.0``.
 
@@ -38,9 +38,16 @@ import logging as _logging
 # nothing. Call logging.basicConfig(level=logging.INFO) to see the progress lines.
 _logging.getLogger(__name__).addHandler(_logging.NullHandler())
 
+# The deprecated module name mcarma.fit is loaded before the function of the
+# same name is bound below. Loading a submodule sets the package attribute,
+# so loading it later (on a user's `from mcarma.fit import ...`) would
+# replace the function mcarma.fit with the module.
+from . import fit as _old_fit_module  # noqa: F401
+del _old_fit_module
+
 from .observation import ObservationData
 from .estimate import fit, fit_orders
-from .fit import fit as fit_penalized
+from .penalized import fit as fit_penalized
 from .model_utils import compute_aicc
 from .simulate import simulate, mcarma_psd
 from .reporting import sigma_to_var_corr, coherence, timescales
@@ -48,7 +55,7 @@ from .reporting import sigma_to_var_corr, coherence, timescales
 # The one place the version is written. pyproject.toml derives the
 # distribution version from this attribute, so the two cannot drift; they
 # already had, with this file saying 0.1 while everything else said 0.1.1.
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 
 __all__ = [
     "ObservationData",

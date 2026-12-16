@@ -18,7 +18,7 @@ import numpy as np
 import pytest
 from scipy.optimize import minimize, OptimizeResult
 
-from mcarma.fit import (PRECOND_CLAMP, curvature_scales,
+from mcarma.penalized import (PRECOND_CLAMP, curvature_scales,
                         precondition_objective, unscale_result)
 
 

@@ -12,6 +12,8 @@ These import JAX.
 
 ::: mcarma.rts.reconstruct_band
 
+## Figures
+
 ::: mcarma.rts.plot_order_panels
 
 ::: mcarma.rts.plot_order_grid

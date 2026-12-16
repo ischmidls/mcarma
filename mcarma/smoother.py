@@ -107,6 +107,9 @@ from .statespace import stationary_cov
 from .optimizer_utils import project_pd
 from .jax_transitions import precompute_transitions_jax
 
+# The public API: the names the docs site documents (tests/test_public_api.py).
+__all__ = ["smooth"]
+
 
 def smooth(t_obs, y_obs, F, G, H, V, C_list, R_list, mu,
            t_eval=None, bands_eval=None, lambda_max_real=None):

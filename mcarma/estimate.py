@@ -12,7 +12,7 @@
 The reported parameters, log-likelihood and AICc all come from stage 2.
 
 The single-stage optimizer is still available as `mcarma.fit_penalized`, which
-is `mcarma.fit.fit`. Called with its defaults it is NOT the paper's estimator:
+is `mcarma.penalized.fit`. Called with its defaults it is NOT the paper's estimator:
 with both `ar_band_lambda` and `ma_band_lambda` left as None it applies a
 legacy near-hard hinge on the AR/MA timescales, kept so that runs made before
 the soft priors existed still reproduce. Pass both as 0.0 to turn every band
@@ -20,13 +20,16 @@ penalty off.
 """
 import numpy as np
 
-from .fit import fit as fit_penalized
+from .penalized import fit as fit_penalized
 from .model_utils import compute_aicc, count_params, build_perband_warm_theta
 from .optimizer_utils import build_state_space, unpack_params_jones
 from .observation import ObservationData
 from .preprocess import center_bands
 from .priors import sigma_softbox
 from .stage2 import finish_mle, PLAIN_PK
+
+# The public API: the names the docs site documents (tests/test_public_api.py).
+__all__ = ["fit", "fit_orders", "stage1_priors"]
 
 # The stage-1 settings the real-data and simulation runs were submitted with.
 SIGMA_LAMBDA = 10.0
@@ -58,7 +61,7 @@ def stage1_priors(y, band, d):
     Returns
     -------
     dict
-        Keyword arguments for ``mcarma.fit.fit``.
+        Keyword arguments for ``mcarma.penalized.fit``.
     """
     kw = sigma_softbox(y, band, d, SIGMA_LAMBDA, SIGMA_CEILING_MULT,
                        onesided=True, floor_mult=SIGMA_FLOOR_MULT)
@@ -74,8 +77,21 @@ def band_scale_jacobian(scale, d, p, q):
     Dividing band b by ``scale[b]`` leaves the AR and MA entries of ``theta``
     alone. In the Cholesky block, row i's off-diagonal entries scale by
     ``scale[i]`` and the stored log L_ii^2 shifts by ``2 log scale[i]`` (slope
-    1); the means scale by ``scale[b]``. Returns the vector J with
-    ``cov_original = J[:, None] * cov_scaled * J[None, :]``.
+    1); the means scale by ``scale[b]``.
+
+    Parameters
+    ----------
+    scale : ndarray of shape (d,)
+        Positive factor each band was divided by before fitting.
+    d : int
+        Number of bands.
+    p, q : int
+        AR and MA orders, which fix where each block of ``theta`` starts.
+
+    Returns
+    -------
+    ndarray of shape (len(theta),)
+        The vector J with ``cov_original = J[:, None] * cov_scaled * J[None, :]``.
     """
     s = np.asarray(scale, float)
     rows, cols = np.tril_indices(d)
@@ -88,6 +104,24 @@ def unscale_theta(theta, scale, d, p, q):
 
     ``Sigma -> S Sigma S`` and ``mu -> S mu`` with ``S = diag(scale)``; AR and
     MA entries are unchanged (see `mcarma.photometry.normalize_bands` for why).
+
+    Parameters
+    ----------
+    theta : array_like of shape (d*p + d*q + d*(d+1)/2 + d,)
+        Parameter vector fitted to the scaled data: AR log-coefficients, MA
+        log-coefficients, the lower triangle of the Cholesky factor of Sigma
+        (log L_ii^2 on the diagonal), then the band means.
+    scale : ndarray of shape (d,)
+        Positive factor each band was divided by.
+    d : int
+        Number of bands.
+    p, q : int
+        AR and MA orders.
+
+    Returns
+    -------
+    ndarray
+        A copy of ``theta`` in the units of ``y``.
     """
     th = np.array(theta, float)
     s = np.asarray(scale, float)
@@ -104,7 +138,7 @@ def unscale_theta(theta, scale, d, p, q):
 
 def fit(data, p, q=0, *, seed=0, n_restarts=6, n_restarts_perband=4,
         use_jax_grad=True, maxiter=1000, warm=True, slopes=None,
-        standardize=False):
+        standardize=False, warm_jax_grad=False):
     """Fit MCARMA(p, q) with the two-stage estimator the papers report.
 
     Parameters
@@ -134,6 +168,11 @@ def fit(data, p, q=0, *, seed=0, n_restarts=6, n_restarts_perband=4,
         is the same in either unit; stage 1's diagonal loading is not, and
         standardizing keeps the optimizer's conditioning the same whether the
         data are magnitudes or fluxes. Off by default, as in the papers.
+    warm_jax_grad : bool, default False
+        Run the per-band warm-start fits with the JAX gradient and the soft
+        band prior instead of finite differences under the legacy hinge
+        (see `build_perband_warm_theta`). Faster; off by default so results
+        match the papers.
 
     Returns
     -------
@@ -178,7 +217,8 @@ def fit(data, p, q=0, *, seed=0, n_restarts=6, n_restarts_perband=4,
     if warm:
         warm_theta = build_perband_warm_theta(
             t, y, band, R, d=d, p=p, q=q, n_restarts=n_restarts_perband,
-            seed=int(rng.integers(1 << 31)), slopes=slopes)
+            seed=int(rng.integers(1 << 31)), slopes=slopes,
+            use_jax_grad=warm_jax_grad)
 
     stage1 = fit_penalized(cdata, p, q, n_restarts=n_restarts,
                            warm_theta=warm_theta,

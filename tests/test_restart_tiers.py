@@ -10,7 +10,7 @@ first, and these tests pin that ordering.
 import numpy as np
 import pytest
 
-from mcarma.fit import (SIGMA_COND_MAX, restart_quality_tier, sigma_condition)
+from mcarma.penalized import (SIGMA_COND_MAX, restart_quality_tier, sigma_condition)
 
 D, P, Q = 3, 1, 0
 N_CHOL = D * (D + 1) // 2

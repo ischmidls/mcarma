@@ -35,6 +35,9 @@ import jax.numpy as jnp
 from jax.scipy.linalg import expm as jax_expm
 import numpy as np
 
+# Internal module: nothing here is public API (tests/test_public_api.py).
+__all__ = []
+
 jax.config.update("jax_enable_x64", True)
 
 
@@ -63,89 +66,106 @@ def _lyap_batch(F_j, P0_j, dts):
     return jax.vmap(single)(dts)
 
 
+def _bucket(k):
+    """Batch length for k unique gaps: the next power of two, at least 8.
+
+    jax.jit compiles once per input shape. Padding every batch to a power of
+    two means one light curve compiles once (its unique gaps are fixed), and
+    light curves of similar length share a compilation.
+    """
+    return max(8, 1 << (int(k) - 1).bit_length())
+
+
 def precompute_transitions_jax(t_obs, F, G, Sigma,
                                 lambda_max_real, P_stationary):
     """
     Precompute discrete-time transitions for all unique time gaps in t_obs.
 
-    Replaces the ``_transition_cache`` loop in kalman.loglik.
-    Returns ``Phi_arr``, ``Q_arr`` as lists of plain numpy arrays.
+    Parameters
+    ----------
+    t_obs : ndarray of shape (n,)
+        Observation times, sorted.
+    F : ndarray of shape (m, m)
+        Drift matrix.
+    G : ndarray of shape (m, d)
+        Input matrix (unused; kept for the caller's signature).
+    Sigma : ndarray of shape (d, d)
+        Driving covariance (unused; kept for the caller's signature).
+    lambda_max_real : float
+        Largest real part of the eigenvalues of F.
+    P_stationary : ndarray of shape (m, m)
+        Stationary state covariance.
 
-    Overflow guard
-    --------------
-    If ``jax_expm`` produces non-finite values for a given dt (which happens
-    when ``G Σ Gᵀ * dt`` has entries ~1e8+, e.g. during optimisation with
-    an inflated Cholesky init), that dt falls back to
-        Phi = 0,  Q = P_stationary
-    identical to the large-dt shortcut in ``transition_and_noise``.
+    Returns
+    -------
+    Phi_arr, Q_arr : list of length n
+        ``Phi_arr[k], Q_arr[k]`` take the state from epoch k-1 to epoch k.
+        Entry 0 is None. A zero gap gives ``(I, 0)``.
+
+    Notes
+    -----
+    Gaps are rounded to 1e-4 days and each unique gap is computed once. All
+    unique gaps go to ``_lyap_batch`` in one call, zero-padded to ``_bucket``
+    length, so the call has the same shape for every theta of a light curve
+    and jax compiles it once. Gaps with ``exp(lambda_max_real dt) < 1e-10`` are
+    then set to ``Phi = 0, Q = P_stationary`` (the process has forgotten its
+    state), as before. Until 2026-12 only the remaining gaps were sent, so the
+    batch shape changed with theta and each new shape triggered a compile.
+
+    Overflow guard: if ``expm`` gives non-finite values for a gap (F near
+    unstable), that gap also falls back to ``Phi = 0, Q = P_stationary``.
+    ``Q`` is symmetrised and projected to the PSD cone only when its smallest
+    eigenvalue is below -1e-10.
     """
     n     = F.shape[0]
     n_obs = len(t_obs)
     eps   = 1e-10
-    eye   = np.eye(n)
-    zero_Q = np.zeros((n, n))
 
-    dts = np.array([float(t_obs[k] - t_obs[k - 1]) for k in range(1, n_obs)])
+    t = np.asarray(t_obs, dtype=float)
+    dts = t[1:] - t[:-1]
+    nonzero = dts > 0.0
+    unique_dts, inv = np.unique(np.round(dts[nonzero], 4), return_inverse=True)
+    U = len(unique_dts)
 
-    nonzero_mask = dts > 0.0
-    unique_dts   = np.unique(np.round(dts[nonzero_mask], 4))
+    # Slot 0 = zero gap (I, 0); slot 1 + j = unique gap j.
+    Phi_all = np.empty((U + 1, n, n))
+    Q_all   = np.empty((U + 1, n, n))
+    Phi_all[0] = np.eye(n)
+    Q_all[0]   = 0.0
 
-    # Large-dt shortcut: Phi → 0, Q → P_stationary
-    if lambda_max_real < 0:
-        large_mask   = np.exp(lambda_max_real * unique_dts) < eps
-        small_unique = unique_dts[~large_mask]
-    else:
-        large_mask   = np.zeros(len(unique_dts), dtype=bool)
-        small_unique = unique_dts
+    if U > 0:
+        padded = np.zeros(_bucket(U))
+        padded[:U] = unique_dts
+        Phis_j, Qs_j = _lyap_batch(jnp.asarray(F, dtype=jnp.float64),
+                                   jnp.asarray(P_stationary, dtype=jnp.float64),
+                                   jnp.asarray(padded))
+        Phis = np.array(Phis_j[:U])
+        Qs   = np.array(Qs_j[:U])
 
-    results = {}
-
-    # ── Batch expm over small unique dts ─────────────────────────────────────
-    if len(small_unique) > 0:
-        F_j  = jnp.array(F, dtype=jnp.float64)
-        P0_j = jnp.array(P_stationary, dtype=jnp.float64)
-        Phis_j, Qs_j = _lyap_batch(
-            F_j, P0_j, jnp.array(small_unique, dtype=jnp.float64)
-        )
-        Phis_np = np.array(Phis_j)
-        Qs_np   = np.array(Qs_j)
-
-        for i, dt_key in enumerate(small_unique):
-            Phi_i = Phis_np[i]
-            Q_i   = Qs_np[i]
-
-            # Overflow guard: fall back if expm produced non-finite output
-            if not (np.isfinite(Phi_i).all() and np.isfinite(Q_i).all()):
-                results[dt_key] = (np.zeros((n, n)), P_stationary.copy())
-                continue
-
-            Q_i = 0.5 * (Q_i + Q_i.T)   # symmetrise
-            # Clamp tiny negative eigenvalues (mirror of project_pd intent)
-            eigvals = np.linalg.eigvalsh(Q_i)
-            if eigvals.min() < -1e-10:
-                # Full projection only when needed — rare
-                from mcarma.optimizer_utils import project_pd
-                Q_i = project_pd(Q_i)
-
-            results[dt_key] = (Phi_i, Q_i)
-
-    # ── Large-dt fallback ─────────────────────────────────────────────────────
-    for dt_key in unique_dts[large_mask]:
-        results[dt_key] = (np.zeros((n, n)), P_stationary.copy())
-
-    # ── Build per-observation arrays ──────────────────────────────────────────
-    Phi_arr = [None] * n_obs
-    Q_arr   = [None] * n_obs
-    for k in range(1, n_obs):
-        dt = float(t_obs[k] - t_obs[k - 1])
-        if dt == 0.0:
-            Phi_arr[k] = eye
-            Q_arr[k]   = zero_Q
+        if lambda_max_real < 0:
+            fallback = np.exp(lambda_max_real * unique_dts) < eps
         else:
-            # Look up with np.round (not builtin round): the cache keys are built
-            # with np.round(dts, 4) at the top, and np.round vs builtin round
-            # disagree on tie values (e.g. 5.93125 -> 5.9312 vs 5.9313), which
-            # otherwise raises KeyError for cadences landing on that boundary.
-            Phi_arr[k], Q_arr[k] = results[np.round(dt, 4)]
+            fallback = np.zeros(U, dtype=bool)
+        finite = (np.isfinite(Phis).all(axis=(1, 2))
+                  & np.isfinite(Qs).all(axis=(1, 2)))
+        fallback |= ~finite
 
+        Qs = 0.5 * (Qs + np.transpose(Qs, (0, 2, 1)))
+        ok = ~fallback
+        if ok.any():
+            min_eig = np.linalg.eigvalsh(Qs[ok]).min(axis=1)
+            bad = np.flatnonzero(ok)[min_eig < -1e-10]
+            if bad.size:
+                from mcarma.optimizer_utils import project_pd
+                for i in bad:
+                    Qs[i] = project_pd(Qs[i])
+        Phis[fallback] = 0.0
+        Qs[fallback]   = P_stationary
+        Phi_all[1:] = Phis
+        Q_all[1:]   = Qs
+
+    slot = np.zeros(n_obs - 1, dtype=int) if n_obs > 1 else np.zeros(0, int)
+    slot[nonzero] = 1 + inv
+    Phi_arr = [None] + list(Phi_all[slot])
+    Q_arr   = [None] + list(Q_all[slot])
     return Phi_arr, Q_arr

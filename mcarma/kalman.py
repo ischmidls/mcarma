@@ -177,7 +177,7 @@ Raises
 ------
 - Returns NaN (not exception) for numerical degeneracy to allow optimizer
   to backtrack from invalid parameter regions
-- Assumes input validation occurs in calling functions (fit.py, validate.py)
+- Assumes input validation occurs in calling functions (penalized.py, estimate.py)
 
 Performance Notes
 -----------------
@@ -195,6 +195,9 @@ import numpy as np
 import time
 from .statespace import transition_and_noise, stationary_cov
 from .optimizer_utils import project_pd
+
+# The public API: the names the docs site documents (tests/test_public_api.py).
+__all__ = ["loglik"]
 
 _log = logging.getLogger(__name__)
 
@@ -414,7 +417,24 @@ def loglik(t_obs, y_obs, F, G, H, V, C_list, R_list, mu,
 # ---------------------------------------------------------------------------
 
 def predict(x, P, Phi, Q):
-    """Kalman prediction step. x: (n,) or (n,1), P: (n,n)."""
+    """Kalman prediction step.
+
+    Parameters
+    ----------
+    x : ndarray of shape (n,) or (n, 1)
+        Filtered state mean at the previous time.
+    P : ndarray of shape (n, n)
+        Filtered state covariance at the previous time.
+    Phi : ndarray of shape (n, n)
+        Discrete transition matrix over the time step.
+    Q : ndarray of shape (n, n)
+        Discrete process-noise covariance over the time step.
+
+    Returns
+    -------
+    x_pred, P_pred
+        Predicted state mean and (symmetrized) covariance.
+    """
     x_pred = Phi @ x
     P_pred = Phi @ P @ Phi.T + Q
     P_pred = 0.5 * (P_pred + P_pred.T)
@@ -427,6 +447,25 @@ def update(x, P, v, C_eff, R):
 
     v, R may be scalar, (1,), or (1,1). Returns S as (1,1) for
     API compatibility with older fit scripts.
+
+    Parameters
+    ----------
+    x : ndarray of shape (n,)
+        Predicted state mean.
+    P : ndarray of shape (n, n)
+        Predicted state covariance.
+    v : float or array_like
+        Innovation (observed minus predicted value) of the one observed band.
+    C_eff : array_like of shape (n,) or (1, n)
+        Observation row mapping the state to the observed band.
+    R : float or array_like
+        Measurement-error variance of the observation.
+
+    Returns
+    -------
+    x_upd, P_upd, S
+        Updated mean, updated covariance (projected to PD if needed) and the
+        innovation variance as a (1, 1) array.
     """
     c  = np.asarray(C_eff).ravel()
     r  = float(np.asarray(R).ravel()[0])

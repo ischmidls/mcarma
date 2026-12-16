@@ -29,6 +29,9 @@ from .optimizer_utils import unpack_params_jones, build_state_space
 from .statespace import stationary_cov, transition_and_noise
 from .observation import ObservationData
 
+# The public API: the names the docs site documents (tests/test_public_api.py).
+__all__ = ["mcarma_psd", "SimResult", "simulate"]
+
 
 @dataclass
 class SimResult:

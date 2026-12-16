@@ -43,6 +43,9 @@ import jax
 import jax.numpy as jnp
 from jax.scipy.linalg import expm as jax_expm
 
+# The public API: the names the docs site documents (tests/test_public_api.py).
+__all__ = ["build_objective", "make_scipy_hessian_hvp", "make_scipy_objective"]
+
 jax.config.update("jax_enable_x64", True)
 
 _LOG2PI = float(np.log(2.0 * np.pi))
@@ -54,6 +57,14 @@ def supports(p, q, ar_pool_lambda=None, ma_pool_lambda=None,
 
     Restricted to p in {1,2}, q in {0,1}; the pooling and pole-zero priors are
     not implemented (caller must use the finite-difference path for those).
+
+    Parameters
+    ----------
+    p, q : int
+        AR and MA orders.
+    ar_pool_lambda, ma_pool_lambda, pole_zero_lambda : float or None
+        Weights of the pooling and pole-zero priors; any nonzero value makes the
+        configuration unsupported.
     """
     if p not in (1, 2) or q not in (0, 1):
         return False
@@ -156,7 +167,8 @@ def build_objective(data, p, q, slopes=None,
                     chol_ridge_onesided=False, chol_ridge_center_hi=None,
                     ar_damping_lambda=None, corr_ridge_lambda=0.0,
                     diag_load_lambda=0.0,
-                    with_scores=False):
+                    with_scores=False, kalman_impl="sequential",
+                    numpy_mirror=False):
     """
     Build the jitted JAX penalized negative log-likelihood and its derivatives.
 
@@ -197,6 +209,29 @@ def build_objective(data, p, q, slopes=None,
     with_scores : bool, default False
         Also return the per-observation log-likelihood function, which the GIC
         uses.
+    kalman_impl : {"sequential", "assoc"}, default "sequential"
+        How the Kalman filter runs. "sequential" is the usual recursion
+        (``jax.lax.scan``, n steps in a row). "assoc" computes the same filtered
+        moments with the parallel prefix scan of Sarkka and Garcia-Fernandez
+        (2021, Lemmas 7-8; ``jax.lax.associative_scan``, about log2(n) rounds of
+        batched work), then the one-step predictions and innovations for all
+        epochs at once. Both give the same log-likelihood up to rounding; "assoc"
+        does several times more arithmetic, so it only pays where the batched
+        rounds run in parallel (a GPU, or very long light curves). Experimental.
+    numpy_mirror : bool, default False
+        Reproduce ``fit.neg_loglik`` value for value, for use as a value-only
+        objective under a finite-difference optimizer. This adds what the
+        default leaves out: the legacy hinge prior when both band lambdas are
+        None (scale 1e8 on squared distances of the root moduli outside
+        ``[1/(0.2 T_span), 1/(0.3 dt_med)]``), the 1e10 return when the largest
+        real part of an AR root is at least -1e-4, the projection of P0 onto
+        eigenvalues >= 1e-9, the long-gap shortcut ``Phi = 0, Q = P0`` where
+        ``exp(lambda_max dt) < 1e-10``, the projection of a Q with an eigenvalue
+        below -1e-10, and the filter's degeneracy checks (innovation variance
+        not positive, covariance not finite or with a diagonal entry below
+        -1e-10), each of which makes the value 1e10. It also drops the 1e-10
+        ridge on the Lyapunov solve, which only exists to bound the gradient.
+        Its derivatives are not meant to be used.
 
     Returns
     -------
@@ -265,6 +300,14 @@ def build_objective(data, p, q, slopes=None,
     corr_iu_r = jnp.asarray(_iu[0])
     corr_iu_c = jnp.asarray(_iu[1])
     use_band = (ar_band_lambda is not None) or (ma_band_lambda is not None)
+    # numpy_mirror: the legacy hinge of fit._observational_identifiability_penalty
+    # (both band lambdas None), with its walls on the root MODULI in linear units.
+    use_hinge = bool(numpy_mirror) and not use_band
+    T_span_s, dt_med_s = s["T_span"], s["dt_med_glob"]
+    hinge_on = use_hinge and n_obs > 1 and dt_med_s > 0.0 and T_span_s > 0.0
+    if hinge_on:
+        h_min = 1.0 / (0.2 * T_span_s)
+        h_max = 1.0 / (0.3 * dt_med_s)
 
     def _unpack(theta):
         ar_log = theta[:n_ar]
@@ -319,12 +362,82 @@ def build_objective(data, p, q, slopes=None,
         # lesson from the failed torch port, where an un-ridged solve NaN'd the
         # gradient and a 1e-6 ridge over-regularized and biased the landscape.
         A = jnp.kron(eye_n2_kron_left, F) + jnp.kron(F, eye_dp)
-        A = A + 1e-10 * jnp.eye(dp * dp)
+        if not numpy_mirror:
+            A = A + 1e-10 * jnp.eye(dp * dp)
         rhs = -jnp.reshape(Qc, (dp * dp,), order="F")
         vecP = jnp.linalg.solve(A, rhs)
         P0 = jnp.reshape(vecP, (dp, dp), order="F")
         P0 = 0.5 * (P0 + P0.T) + 1e-12 * eye_dp
+        if numpy_mirror:
+            P0 = _project_pd(P0)       # kalman.loglik: project_pd(stationary_cov)
         return P0
+
+    def _project_pd(M, min_eig=1e-9):
+        # optimizer_utils.project_pd for one symmetric matrix.
+        M = 0.5 * (M + M.T)
+        w, U = jnp.linalg.eigh(M)
+        return (U * jnp.maximum(w, min_eig)) @ U.T
+
+    def _transitions_mirror(F, P0, lam_max):
+        # jax_transitions.precompute_transitions_jax, branch for branch.
+        if unique_dts is None:
+            return eye_dp[None][sidx], jnp.zeros((1, dp, dp))[sidx]
+        Phi_u = jax.vmap(lambda dt: jax_expm(F * dt))(unique_dts)
+        PhiP = jnp.einsum("uij,jk->uik", Phi_u, P0)
+        Q_u = P0[None] - jnp.einsum("uik,ulk->uil", PhiP, Phi_u)
+        Q_u = 0.5 * (Q_u + jnp.transpose(Q_u, (0, 2, 1)))
+        fallback = (jnp.exp(lam_max * unique_dts) < 1e-10) & (lam_max < 0)
+        finite = (jnp.isfinite(Phi_u).all(axis=(1, 2))
+                  & jnp.isfinite(Q_u).all(axis=(1, 2)))
+        fallback = fallback | ~finite
+        Q_safe = jnp.where(finite[:, None, None], Q_u, 0.0)
+        w = jnp.linalg.eigvalsh(Q_safe)
+        need = w.min(axis=1) < -1e-10
+        Q_proj = jax.vmap(_project_pd)(Q_safe)
+        Q_u = jnp.where(need[:, None, None], Q_proj, Q_u)
+        Phi_u = jnp.where(fallback[:, None, None], 0.0, Phi_u)
+        Q_u = jnp.where(fallback[:, None, None], P0[None], Q_u)
+        Phi_all = jnp.concatenate([eye_dp[None], Phi_u], axis=0)
+        Q_all = jnp.concatenate([jnp.zeros((1, dp, dp)), Q_u], axis=0)
+        return Phi_all[sidx], Q_all[sidx]
+
+    def _kalman_mirror(Phi_seq, Q_seq, H, mu, P0):
+        # _kalman plus kalman.loglik's degeneracy checks, as a per-step flag.
+        c_seq = H[band_idx]
+        mu_seq = mu[band_idx] + slope_term
+
+        def step(carry, inp):
+            x, P = carry
+            Phi, Q, c, m, R, y, first = inp
+            # kalman.loglik skips the prediction at k = 0.
+            x_pred = jnp.where(first, x, Phi @ x)
+            P_pred = Phi @ P @ Phi.T + Q
+            P_pred = jnp.where(first, P, 0.5 * (P_pred + P_pred.T))
+            v = y - (m + c @ x_pred)
+            Pc = P_pred @ c
+            S = c @ Pc + R
+            ll_k = -0.5 * (jnp.log(S) + v * v / S + _LOG2PI)
+            K = Pc / S
+            x_new = x_pred + K * v
+            IKC = eye_dp - jnp.outer(K, c)
+            P_new = IKC @ P_pred @ IKC.T + R * jnp.outer(K, K)
+            bad = (~jnp.isfinite(S)) | (S <= 0.0) | (~jnp.isfinite(P_new).all())
+            P_new = 0.5 * (P_new + P_new.T)
+            bad = bad | (jnp.diagonal(P_new).min() < -1e-10)
+            return (x_new, P_new), (ll_k, bad)
+
+        first = jnp.arange(n_obs) == 0
+        xs = (Phi_seq, Q_seq, c_seq, mu_seq, R_arr, y_obs, first)
+        _, (ll_seq, bad_seq) = jax.lax.scan(step, (jnp.zeros(dp), P0), xs)
+        return ll_seq, bad_seq.any()
+
+    def _max_root_re(ar_log):
+        # Largest real part of the AR roots = of the eigenvalues of F.
+        if p == 2:
+            a1 = jnp.exp(ar_log[0::2]); a2 = jnp.exp(ar_log[1::2])
+            disc = (a1 * a1 - 4.0 * a2).astype(jnp.complex128)
+            return jnp.max(jnp.real(0.5 * (-a1 + jnp.sqrt(disc))))
+        return jnp.max(-jnp.exp(ar_log))
 
     def _transitions(F, P0):
         if unique_dts is None:
@@ -369,8 +482,96 @@ def build_objective(data, p, q, slopes=None,
         # (mcarma/gic.py) needs the vector before the sum.
         return ll_seq
 
+    def _kalman_assoc(Phi_seq, Q_seq, H, mu, P0):
+        # Parallel-in-time filter. Elements a_k = (A, b, C, eta, J) and the
+        # combination rule are Sarkka & Garcia-Fernandez (2021), Lemma 7 eqs.
+        # (10)-(12) and Lemma 8 (arXiv:1905.13002v2, Sec. IV-A), for
+        # x_k = F x_{k-1} + q, y_k = H x_k + d_k + r with scalar y_k. Here F_{k-1}
+        # is Phi_seq[k], Q_{k-1} is Q_seq[k], d_k = mu_seq[k], m_0 = 0 and
+        # P_0 = P0, the same indexing as _kalman. Reading (b, C) of the prefix
+        # result as the filtered mean and covariance follows from A_1 = 0 (our
+        # reading of Theorem 3). The log-likelihood is then the usual innovation
+        # form, evaluated for every epoch at once from the filtered moments at
+        # k-1: this last step is ours, and it is exactly what _kalman computes.
+        c_seq = H[band_idx]                              # (n, dp)
+        d_seq = mu[band_idx] + slope_term                # (n,)
+        e = y_obs - d_seq                                # (n,)
+        # k >= 2 elements (eq. 10, 12), batched over all epochs.
+        S = jnp.einsum("ki,kij,kj->k", c_seq, Q_seq, c_seq) + R_arr
+        Qc = jnp.einsum("kij,kj->ki", Q_seq, c_seq)
+        K = Qc / S[:, None]
+        IKC = eye_dp[None] - K[:, :, None] * c_seq[:, None, :]
+        A = jnp.einsum("kij,kjl->kil", IKC, Phi_seq)
+        b = K * e[:, None]
+        C = jnp.einsum("kij,kjl->kil", IKC, Q_seq)
+        Fc = jnp.einsum("kji,kj->ki", Phi_seq, c_seq)   # F^T c
+        eta = Fc * (e / S)[:, None]
+        J = Fc[:, :, None] * Fc[:, None, :] / S[:, None, None]
+        # k = 1 element (eq. 11): m_0 = 0, so m_1^- = 0.
+        P1 = Phi_seq[0] @ P0 @ Phi_seq[0].T + Q_seq[0]
+        c1 = c_seq[0]
+        S1 = c1 @ P1 @ c1 + R_arr[0]
+        K1 = P1 @ c1 / S1
+        A = A.at[0].set(jnp.zeros((dp, dp)))
+        b = b.at[0].set(K1 * e[0])
+        C = C.at[0].set(P1 - S1 * jnp.outer(K1, K1))
+        eta = eta.at[0].set(jnp.zeros(dp))
+        J = J.at[0].set(jnp.zeros((dp, dp)))
+
+        def combine(ei, ej):
+            Ai, bi, Ci, etai, Ji = ei
+            Aj, bj, Cj, etaj, Jj = ej
+            M = eye_dp + jnp.einsum("...ij,...jk->...ik", Ci, Jj)
+            Minv = jnp.linalg.inv(M)                     # (I + C_i J_j)^{-1}
+            AjM = jnp.einsum("...ij,...jk->...ik", Aj, Minv)
+            # (I + J_j C_i)^{-1} = Minv^T because C_i, J_j are symmetric.
+            AiTMt = jnp.einsum("...ji,...kj->...ik", Ai, Minv)
+            Aij = jnp.einsum("...ij,...jk->...ik", AjM, Ai)
+            bij = jnp.einsum("...ij,...j->...i", AjM,
+                             bi + jnp.einsum("...ij,...j->...i", Ci, etaj)) + bj
+            Cij = jnp.einsum("...ij,...jk,...lk->...il", AjM, Ci, Aj) + Cj
+            etaij = jnp.einsum("...ij,...j->...i", AiTMt,
+                               etaj - jnp.einsum("...ij,...j->...i", Jj, bi)) + etai
+            Jij = jnp.einsum("...ij,...jk,...kl->...il", AiTMt, Jj, Ai) + Ji
+            Cij = 0.5 * (Cij + jnp.swapaxes(Cij, -1, -2))
+            Jij = 0.5 * (Jij + jnp.swapaxes(Jij, -1, -2))
+            return Aij, bij, Cij, etaij, Jij
+
+        _, m_f, P_f, _, _ = jax.lax.associative_scan(combine, (A, b, C, eta, J))
+        # One-step predictions from the filtered moments at k-1 (k=1 from m_0, P0).
+        m_prev = jnp.concatenate([jnp.zeros((1, dp)), m_f[:-1]], axis=0)
+        P_prev = jnp.concatenate([P0[None], P_f[:-1]], axis=0)
+        x_pred = jnp.einsum("kij,kj->ki", Phi_seq, m_prev)
+        P_pred = jnp.einsum("kij,kjl,kml->kim", Phi_seq, P_prev, Phi_seq) + Q_seq
+        Sp = jnp.einsum("ki,kij,kj->k", c_seq, P_pred, c_seq) + R_arr
+        v = e - jnp.einsum("ki,ki->k", c_seq, x_pred)
+        return -0.5 * (jnp.log(Sp) + v * v / Sp + _LOG2PI)
+
+    if kalman_impl == "assoc":
+        _kalman_used = _kalman_assoc
+    elif kalman_impl == "sequential":
+        _kalman_used = _kalman
+    else:
+        raise ValueError(f"kalman_impl must be 'sequential' or 'assoc', got {kalman_impl!r}")
+
     def _priors(ar_log, ma_log, chol):
         pen = 0.0
+        # ---- legacy hinge (numpy_mirror with no band lambdas) ----
+        if hinge_on:
+            viol = 0.0
+            for b in range(d):
+                if p == 2:
+                    mags, _ = _quad_root_mag_re(jnp.exp(ar_log[2 * b]),
+                                                jnp.exp(ar_log[2 * b + 1]))
+                else:
+                    mags = jnp.reshape(jnp.exp(ar_log[b]), (1,))
+                if q == 1:
+                    mags = jnp.concatenate(
+                        [mags, jnp.reshape(1.0 / jnp.exp(ma_log[b]), (1,))])
+                lo = jnp.maximum(h_min - mags, 0.0)
+                hi = jnp.maximum(mags - h_max, 0.0)
+                viol = viol + jnp.sum(lo * lo + hi * hi)
+            pen = pen + 1e8 * viol
         # ---- AR/MA observable-band walls + AR damping floor ----
         if use_band or ard > 0.0:
             ar_mags_all = []
@@ -403,7 +604,7 @@ def build_objective(data, p, q, slopes=None,
         # ---- log-Cholesky Sigma prior ----
         if cr_lambda > 0.0:
             diag = chol[diag_pos]
-            logvar = diag   # 2026-07 fix: param is 2*log L_bb (already log-variance); was 2.0*diag (see fit.py:987 note)
+            logvar = diag   # 2026-07 fix: param is 2*log L_bb (already log-variance); was 2.0*diag (see the note in penalized.py neg_loglik)
             if cr_onesided:
                 dev = jnp.maximum(cr_center - logvar, 0.0)
                 pen = pen + 0.5 * cr_lambda * jnp.sum(dev * dev)
@@ -416,7 +617,7 @@ def build_objective(data, p, q, slopes=None,
         # ---- cross-band correlation ridge ----
         # Shrinks the OFF-diagonal correlations of Sigma toward zero, pulling the
         # fit away from the near-singular cross-band corner that carries the
-        # +rho over-estimation. Mirror of fit.py neg_loglik; the only correlation-
+        # +rho over-estimation. Mirror of penalized.py neg_loglik; the only correlation-
         # touching penalty. Default off (lambda 0) so the forward map is
         # byte-identical to production. Penalty = 0.5*lambda*sum_{b<c} R_bc^2.
         if corr_lambda > 0.0:
@@ -440,16 +641,34 @@ def build_objective(data, p, q, slopes=None,
         F, G, H, V = _state_space(ar_log, ma_log, chol)
         P0 = _stationary_cov(F, G, V)
         Phi_seq, Q_seq = _transitions(F, P0)
-        return _kalman(Phi_seq, Q_seq, H, mu, P0)
+        return _kalman_used(Phi_seq, Q_seq, H, mu, P0)
 
     def value_fn(theta):
         ar_log, ma_log, chol, mu = _unpack(theta)
         F, G, H, V = _state_space(ar_log, ma_log, chol)
         P0 = _stationary_cov(F, G, V)
         Phi_seq, Q_seq = _transitions(F, P0)
-        ll = jnp.sum(_kalman(Phi_seq, Q_seq, H, mu, P0))
+        ll = jnp.sum(_kalman_used(Phi_seq, Q_seq, H, mu, P0))
         pen = _priors(ar_log, ma_log, chol)
         return -ll + pen
+
+    def value_mirror(theta):
+        ar_log, ma_log, chol, mu = _unpack(theta)
+        F, G, H, V = _state_space(ar_log, ma_log, chol)
+        lam_max = _max_root_re(ar_log)
+        P0 = _stationary_cov(F, G, V)
+        Phi_seq, Q_seq = _transitions_mirror(F, P0, lam_max)
+        ll_seq, bad = _kalman_mirror(Phi_seq, Q_seq, H, mu, P0)
+        ll = jnp.sum(ll_seq)
+        val = -ll + _priors(ar_log, ma_log, chol)
+        reject = (lam_max >= -1e-4) | bad | ~jnp.isfinite(ll) | ~jnp.isfinite(val)
+        return jnp.where(reject, 1e10, val)
+
+    if numpy_mirror:
+        if kalman_impl != "sequential" or with_scores:
+            raise ValueError("numpy_mirror supports kalman_impl='sequential' "
+                             "without scores only")
+        value_fn = value_mirror
 
     value_fn_j = jax.jit(value_fn)
     vg_j = jax.jit(jax.value_and_grad(value_fn))
@@ -513,6 +732,48 @@ def make_scipy_objective(data, p, q, slopes=None, sanitize_value=1e10, **prior):
     return f
 
 
+def make_scipy_value(data, p, q, slopes=None, **prior):
+    """
+    Numpy ``f(theta) -> float`` equal to ``fit.neg_loglik``, compiled once.
+
+    For a finite-difference optimizer: scipy differences this value exactly as
+    it differences ``neg_loglik``, but each call is one compiled JAX pass
+    instead of numpy set-up plus a Python loop over the observations. Built
+    with ``build_objective(numpy_mirror=True)``; see there for what is
+    mirrored. Extra positional arguments are ignored.
+
+    Parameters
+    ----------
+    data : ObservationData
+        The light curve to fit.
+    p : int
+        AR order.
+    q : int
+        MA order.
+    slopes : ndarray of shape (d,), optional
+        Per-band slopes of a known linear trend. None means no trend.
+    **prior
+        Penalty keyword arguments of ``build_objective``. Both band lambdas
+        None (the default) selects the legacy hinge, as in ``neg_loglik``.
+
+    Returns
+    -------
+    callable
+        ``f(theta, *ignored) -> float``.
+    """
+    value, _, _ = build_objective(data, p, q, slopes=slopes, numpy_mirror=True,
+                                  **prior)
+
+    def f(theta, *ignored):
+        try:
+            v = float(value(jnp.asarray(theta, dtype=jnp.float64)))
+        except Exception:
+            return 1e10
+        return v if np.isfinite(v) else 1e10
+
+    return f
+
+
 def make_scipy_hessian(data, p, q, slopes=None, **prior):
     """Return a numpy ``f(theta, *ignored) -> (n_theta, n_theta)`` analytic Hessian.
 
@@ -520,6 +781,17 @@ def make_scipy_hessian(data, p, q, slopes=None, **prior):
     optimum: exact second derivatives of the penalized objective via autodiff,
     symmetrised. Invert (or pinv) for the parameter covariance, then apply the
     same change-of-variables the FD path uses.
+
+    Parameters
+    ----------
+    data : ObservationData
+        The light curve.
+    p, q : int
+        AR and MA orders.
+    slopes : ndarray of shape (d,) or None
+        Per-band linear trend held fixed inside the likelihood, or None.
+    **prior
+        Penalty keyword arguments of the objective (see `build_objective`).
     """
     _, _, hess = build_objective(data, p, q, slopes=slopes, **prior)
 

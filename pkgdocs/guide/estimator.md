@@ -124,7 +124,7 @@ log-likelihood and gradient norm.
 
 The stage-1 penalty weights are fixed in `mcarma.estimate` and are the ones the
 papers used. To set penalties yourself, call
-[`fit_penalized`](../api/fitting.md) and then `mcarma.stage2.finish_mle` on its
+[`fit_penalized`](../api/advanced.md) and then `mcarma.stage2.finish_mle` on its
 result.
 
 !!! warning "`fit_penalized` defaults"

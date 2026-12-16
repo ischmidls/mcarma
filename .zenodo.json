@@ -1,0 +1,54 @@
+{
+  "title": "mcarma: multivariate continuous-time ARMA modeling of astronomical multi-band light curves",
+  "upload_type": "software",
+  "description": "<p>mcarma fits multivariate continuous-time autoregressive moving average (MCARMA) models to irregularly sampled multi-band light curves by Kalman-filter maximum likelihood. It is the software behind Schmidlkofer et al., \"Beyond the Damped Random Walk: Multiband AGN Variability from SDSS to Rubin LSST\" (arXiv:2610.14618) and the companion statistics paper (arXiv:2609.28419).</p>",
+  "creators": [
+    {
+      "name": "Schmidlkofer, Izak",
+      "affiliation": "Department of Statistics, Oregon State University",
+      "orcid": "0000-0002-0585-182X"
+    },
+    {
+      "name": "Hu, Zhirui",
+      "affiliation": "Department of Statistics, Oregon State University"
+    },
+    {
+      "name": "Shi, Lishan",
+      "affiliation": "Department of Statistics, Pennsylvania State University"
+    },
+    {
+      "name": "Yu, Weixiang",
+      "affiliation": "The Research Institute of Basic Sciences, Pennsylvania State University",
+      "orcid": "0000-0003-1262-2897"
+    },
+    {
+      "name": "Tak, Hyungsuk",
+      "affiliation": "Department of Statistics, Pennsylvania State University",
+      "orcid": "0000-0003-0334-8742"
+    }
+  ],
+  "license": "apache-2.0",
+  "keywords": [
+    "time series",
+    "state space",
+    "Kalman filter",
+    "CARMA",
+    "astronomy",
+    "quasars",
+    "AGN variability"
+  ],
+  "related_identifiers": [
+    {
+      "identifier": "10.48550/arXiv.2610.14618",
+      "relation": "isSupplementTo",
+      "resource_type": "publication-article",
+      "scheme": "doi"
+    },
+    {
+      "identifier": "10.48550/arXiv.2609.28419",
+      "relation": "isSupplementTo",
+      "resource_type": "publication-preprint",
+      "scheme": "doi"
+    }
+  ]
+}

@@ -16,7 +16,7 @@ import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import mcarma.estimate as E  # noqa: E402
-from mcarma.fit import neg_loglik  # noqa: E402
+from mcarma.penalized import neg_loglik  # noqa: E402
 from mcarma.observation import ObservationData  # noqa: E402
 from mcarma.reporting import chol_theta_to_sigma  # noqa: E402
 from mcarma.stage2 import PLAIN_PK  # noqa: E402

@@ -33,6 +33,9 @@ import warnings
 import numpy as np
 from .parameters import expand_jones_to_coeffs
 
+# The public API: the names the docs site documents (tests/test_public_api.py).
+__all__ = ["build_state_space", "pack_params_jones", "unpack_params_jones"]
+
 
 def unpack_params_jones(theta, d, p, q):
     """

@@ -22,6 +22,15 @@ re-deriving the packing.
 
 import numpy as np
 
+# The public API: the names the docs site documents (tests/test_public_api.py).
+__all__ = [
+    "chol_theta_to_sigma",
+    "coherence",
+    "propagate_sigma_se",
+    "sigma_to_var_corr",
+    "timescales",
+]
+
 
 def chol_theta_to_sigma(theta_chol, d):
     """
@@ -164,6 +173,10 @@ def chol_jacobian(theta_chol, d):
     Uses the log-variance convention: theta_k = log(L_mm^2) for diagonal entries.
     d(Sigma_ij)/d(L_mn) = L_jn * 1_{i=m} + L_in * 1_{j=m}  (lower-tri only)
     d(Sigma_ij)/d(theta_k) = d(Sigma_ij)/d(L_mm) * 0.5 * L_mm
+
+    ``theta_chol`` is the Cholesky block of theta, of length
+    ``n_chol = d(d+1)/2`` in ``tril_indices(d)`` order, and ``d`` the number of
+    bands.
     """
     L, Sigma = chol_theta_to_sigma(theta_chol, d)
     rows, cols = np.tril_indices(d)

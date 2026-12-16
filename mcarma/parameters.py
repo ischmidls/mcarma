@@ -177,11 +177,17 @@ convert between flat theta vectors and factor representations.
 
 import numpy as np
 
+# The public API: the names the docs site documents (tests/test_public_api.py).
+__all__ = ["expand_jones_to_coeffs"]
+
 
 # ---------------- Positive mapping ----------------
 
 def positive_params(raw):
-    """Map unconstrained parameters to strictly positive values."""
+    """Map unconstrained parameters to strictly positive values.
+
+    ``raw`` is an array of log-scale parameters; returns ``exp(raw)``.
+    """
     return np.exp(raw)
 
 
@@ -271,5 +277,9 @@ def build_coefficient_matrices(factors_list, order):
 # ---------------- Companion eigenvalues (diagnostic) ----------------
 
 def matrix_companion_eigenvalues(A):
-    """Compute eigenvalues of block companion matrix."""
+    """Compute eigenvalues of block companion matrix.
+
+    ``A`` is a square companion (or state transition) matrix; returns its
+    eigenvalues, complex in general.
+    """
     return np.linalg.eigvals(A)

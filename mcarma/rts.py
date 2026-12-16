@@ -15,6 +15,9 @@ import numpy as np
 
 from .smoother import smooth
 
+# The public API: the names the docs site documents (tests/test_public_api.py).
+__all__ = ["plot_order_grid", "plot_order_panels", "reconstruct_band"]
+
 # shared palette / marker style so the figures do not drift per script
 _BAND_COLOR = "#3b6fb0"
 _MEAN_COLOR = "#1f3f6f"

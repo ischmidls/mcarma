@@ -58,7 +58,7 @@ is the fitted parameter vector, `res["loglik"]` the ordinary log-likelihood,
 inverse Hessian from stage 2 when the optimizer produced one.
 
 The single-stage optimizer is still available as `fit_penalized`
-(`mcarma.fit.fit`) for anyone who wants to set the penalties by hand. Its
+(`mcarma.penalized.fit`) for anyone who wants to set the penalties by hand. Its
 defaults are **not** the papers' estimator: with `ar_band_lambda` and
 `ma_band_lambda` left as `None` it applies a legacy hinge on the AR/MA
 timescales, kept so older runs still reproduce. Pass
