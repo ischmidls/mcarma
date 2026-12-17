@@ -1,4 +1,4 @@
-"""Guards on mcarma.rts.reconstruct_band -- the shared refit-free RTS-smoother
+"""Guards on mcarma.smoother.reconstruct_band -- the shared refit-free RTS-smoother
 reconstruction used by the bigindep and LSST figure scripts. Checks the
 properties a reconstruction must have, so a regression in the smoother wiring is
 caught before it silently reshapes a figure:
@@ -8,7 +8,7 @@ caught before it silently reshapes a figure:
     unobserved gap (the smoother pins to data and widens without it);
   * the reconstruction is deterministic (same inputs -> identical output).
 
-Imports mcarma.rts, which loads JAX via the smoother, so this test needs a JAX
+Imports mcarma.smoother, which loads JAX, so this test needs a JAX
 environment (a compute node or a laptop with JAX). Pure synthetic data, no fit.
 Run: PYTHONUTF8=1 python tests/test_rts_reconstruction.py
 """
@@ -18,8 +18,8 @@ import sys
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from mcarma.optimizer_utils import build_state_space  # noqa: E402
-from mcarma.rts import reconstruct_band               # noqa: E402
+from mcarma.parametrization import build_state_space  # noqa: E402
+from mcarma.smoother import reconstruct_band               # noqa: E402
 
 
 def _state_space(d=2, zeta=0.4, wn=0.08, rho=0.6):

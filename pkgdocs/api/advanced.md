@@ -15,7 +15,15 @@ called `mcarma.fit`; that name still imports, with a warning, until 1.0.
     options:
       heading: fit_penalized
 
-::: mcarma.penalized.neg_loglik
+Since 0.4.0 the penalty and search keywords can also be passed grouped, as
+`priors=` and `options=`. The plain keywords still work, and both styles give the
+same fit.
+
+::: mcarma.options.Priors
+
+::: mcarma.options.OptimizerOptions
+
+::: mcarma.objective.neg_loglik
 
 ## Stage 2: the ordinary likelihood
 
@@ -27,9 +35,9 @@ called `mcarma.fit`; that name still imports, with a warning, until 1.0.
 
 ## Warm starts
 
-::: mcarma.model_utils.build_perband_warm_theta
+::: mcarma.initial.build_perband_warm_theta
 
-::: mcarma.model_utils.build_higher_order_warm_theta
+::: mcarma.initial.build_higher_order_warm_theta
 
 ## Kalman filter
 
@@ -41,11 +49,11 @@ called `mcarma.fit`; that name still imports, with a warning, until 1.0.
 
 ::: mcarma.statespace.stationary_cov
 
-::: mcarma.optimizer_utils.unpack_params_jones
+::: mcarma.parametrization.unpack_params_jones
 
-::: mcarma.optimizer_utils.pack_params_jones
+::: mcarma.parametrization.pack_params_jones
 
-::: mcarma.optimizer_utils.build_state_space
+::: mcarma.parametrization.build_state_space
 
 ::: mcarma.parameters.expand_jones_to_coeffs
 

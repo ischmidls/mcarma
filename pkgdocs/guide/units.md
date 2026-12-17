@@ -83,6 +83,15 @@ units. It is off by default, which is how the papers' fits ran.
 
 Only the nonlinearity of \(m \mapsto f\). For a source whose flux varies by a
 few percent, \(\Delta m \approx -1.086\,\Delta f/f\), so magnitude and
-normalized flux are nearly a rescaling of each other and the fits agree
-closely. Large-amplitude variability or faint, noisy points are where the two
+normalized flux are nearly a rescaling of each other and the fits should
+agree. Large-amplitude variability or faint, noisy points are where the two
 can differ.
+
+The quasar in [Getting started](../getting-started.md) varies by tens of
+percent (its g flux runs from about 0.6 to 1.35 times the mean). Fitted in
+each unit, both select MCARMA(2, 0). The slowest AR timescale per band
+agrees to within 15% between units for (1, 0), and for (2, 1) except in z.
+For the selected (2, 0) fit it differs by a factor of 2 to 4 in g, r, i
+and z.
+
+![Slowest AR timescale per band, fitted in flux and in magnitudes, for each order](../img/units-timescales.png)

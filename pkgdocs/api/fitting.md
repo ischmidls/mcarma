@@ -11,6 +11,6 @@ from (the stage-1 optimizer, stage 2, the warm starts) are on the
 
 ## Model selection
 
-::: mcarma.model_utils.compute_aicc
+::: mcarma.selection.compute_aicc
 
-::: mcarma.model_utils.count_params
+::: mcarma.selection.count_params

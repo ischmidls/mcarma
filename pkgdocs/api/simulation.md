@@ -10,10 +10,10 @@ These import JAX.
 
 ::: mcarma.smoother.smooth
 
-::: mcarma.rts.reconstruct_band
+::: mcarma.smoother.reconstruct_band
 
 ## Figures
 
-::: mcarma.rts.plot_order_panels
+::: mcarma.plotting.plot_order_panels
 
-::: mcarma.rts.plot_order_grid
+::: mcarma.plotting.plot_order_grid

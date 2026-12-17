@@ -24,7 +24,7 @@ import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from mcarma.penalized import neg_loglik                                   # noqa: E402
 from mcarma.observation import ObservationData                     # noqa: E402
-from mcarma.optimizer_utils import (pack_params_jones,             # noqa: E402
+from mcarma.parametrization import (pack_params_jones,             # noqa: E402
                                      unpack_params_jones)
 
 

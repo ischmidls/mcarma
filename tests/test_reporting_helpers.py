@@ -2,7 +2,7 @@
 import numpy as np
 
 from mcarma import coherence, mcarma_psd, timescales
-from mcarma.optimizer_utils import build_state_space, pack_params_jones
+from mcarma.parametrization import build_state_space, pack_params_jones
 
 V = np.array([[1.0, 0.9, 0.5],
               [0.9, 2.0, 0.8],
@@ -63,7 +63,7 @@ def test_coherence_matches_psd_and_is_flat_in_frequency():
     ar = [[(0.6, 0.01)], [(0.3, 0.02)], [(0.9, 0.005)]]
     ma = [[(4.0,)], [(9.0,)], [(60.0,)]]
     theta = _theta(ar, ma)
-    from mcarma.optimizer_utils import unpack_params_jones
+    from mcarma.parametrization import unpack_params_jones
     a, m, Vu = unpack_params_jones(theta[:-3], 3, 2, 1)
     F, G, H, S = build_state_space(a, m, Vu, 3, 2, 1)
     freqs = np.logspace(-3, -0.5, 7)

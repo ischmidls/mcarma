@@ -25,7 +25,7 @@ Usage
 
 import numpy as np
 from dataclasses import dataclass
-from .optimizer_utils import unpack_params_jones, build_state_space
+from .parametrization import unpack_params_jones, build_state_space
 from .statespace import stationary_cov, transition_and_noise
 from .observation import ObservationData
 
@@ -169,7 +169,7 @@ def _factors_to_roots(band_factors):
     """
     Convert a list of Jones factor tuples for one band to complex roots.
 
-    Jones factor conventions (matching optimizer_utils.unpack_params_jones):
+    Jones factor conventions (matching parametrization.unpack_params_jones):
       Linear  : (a,)       → root at -a  (real)
       Quadratic: (a1, a2) → roots at -a1/2 ± i*sqrt(a2 - (a1/2)^2)
     """

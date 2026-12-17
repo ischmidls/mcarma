@@ -26,8 +26,8 @@ Stripe 82 data.
 
 Note on JAX: the analytic-gradient objective (`mcarma.jax_loglik`), the JAX
 transition helpers (`mcarma.jax_transitions`), the RTS smoother
-(`mcarma.smoother`, which uses them), and the smoother-based reconstruction
-helpers (`mcarma.rts`) import JAX at module load. They are **not** imported here,
+(`mcarma.smoother`, which uses them and holds `reconstruct_band`) import JAX
+at module load. They are **not** imported here,
 so `import mcarma` stays JAX-free and safe on login nodes; import those
 submodules explicitly on a compute node when you need them.
 """
@@ -48,20 +48,23 @@ del _old_fit_module
 from .observation import ObservationData
 from .estimate import fit, fit_orders
 from .penalized import fit as fit_penalized
-from .model_utils import compute_aicc
+from .options import Priors, OptimizerOptions
+from .selection import compute_aicc
 from .simulate import simulate, mcarma_psd
 from .reporting import sigma_to_var_corr, coherence, timescales
 
 # The one place the version is written. pyproject.toml derives the
 # distribution version from this attribute, so the two cannot drift; they
 # already had, with this file saying 0.1 while everything else said 0.1.1.
-__version__ = "0.3.0"
+__version__ = "0.4.0"
 
 __all__ = [
     "ObservationData",
     "fit",
     "fit_orders",
     "fit_penalized",
+    "Priors",
+    "OptimizerOptions",
     "compute_aicc",
     "simulate",
     "mcarma_psd",

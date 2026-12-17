@@ -18,11 +18,11 @@ import sys
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from mcarma.optimizer_utils import build_state_space          # noqa: E402
+from mcarma.parametrization import build_state_space          # noqa: E402
 from mcarma.statespace import transition_and_noise, stationary_cov  # noqa: E402
 from mcarma.simulate import mcarma_psd                        # noqa: E402
 from mcarma.priors import sigma_softbox                       # noqa: E402
-from mcarma.model_utils import compute_aicc, count_params     # noqa: E402
+from mcarma.selection import compute_aicc, count_params  # noqa: E402
 
 
 def _state_space(d=2, p=2, q=1, zeta=0.4, wn=0.08, rho=0.6):

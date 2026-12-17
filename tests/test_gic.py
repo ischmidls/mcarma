@@ -36,7 +36,7 @@ def _design(d, n_per, seed):
 
 
 def _theta_true(d, p, q, zeta=0.4, wn=0.08, rho=0.0):
-    from mcarma.optimizer_utils import pack_params_jones
+    from mcarma.parametrization import pack_params_jones
     if p == 1:
         ar = [[(wn,)] for _ in range(d)]
     else:

@@ -142,8 +142,8 @@ Dependencies
 
 See Also
 --------
-- optimizer_utils.pack_params_jones() - Inverse operation: pack coefficients to factors
-- optimizer_utils.unpack_params_jones() - Unpack theta to factors
+- parametrization.pack_params_jones() - Inverse operation: pack coefficients to factors
+- parametrization.unpack_params_jones() - Unpack theta to factors
 - statespace.build_state_space() - Uses expanded coefficients to build F, G, H
 
 Raises
@@ -171,7 +171,7 @@ Typical usage within parameter transformation pipeline:
     eigvals = matrix_companion_eigenvalues(F)
     assert np.all(np.real(eigvals) < 0)  # All negative real parts
 
-See optimizer_utils for the complementary packing/unpacking functions that
+See parametrization for the complementary packing/unpacking functions that
 convert between flat theta vectors and factor representations.
 """
 

@@ -171,7 +171,7 @@ Dependencies
 - warnings for suppressing expected numerical warnings
 - .statespace.transition_and_noise for discrete-time conversion
 - .statespace.stationary_cov for initial covariance
-- .optimizer_utils.project_pd for emergency projection (update only)
+- .parametrization.project_pd for emergency projection (update only)
 
 Raises
 ------
@@ -194,7 +194,7 @@ import warnings
 import numpy as np
 import time
 from .statespace import transition_and_noise, stationary_cov
-from .optimizer_utils import project_pd
+from .parametrization import project_pd
 
 # The public API: the names the docs site documents (tests/test_public_api.py).
 __all__ = ["loglik"]

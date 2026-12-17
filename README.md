@@ -138,7 +138,7 @@ Hessian, and the analysis scripts.
 
 Importing `mcarma` does not import jax. The analytic-gradient objective
 (`mcarma.jax_loglik`), the transition helpers (`mcarma.jax_transitions`), the
-RTS smoother (`mcarma.smoother`) and the reconstruction helpers (`mcarma.rts`)
+RTS smoother and `reconstruct_band` (`mcarma.smoother`)
 import it at module load, so import those explicitly when you need them. On a
 shared cluster that means importing them inside a job rather than on a login
 node, where jax cannot start its thread pool.

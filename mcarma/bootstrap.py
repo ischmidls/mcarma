@@ -28,7 +28,7 @@ import warnings
 import numpy as np
 
 from mcarma.preprocess import center_bands
-from mcarma.model_utils import build_perband_warm_theta
+from mcarma.initial import build_perband_warm_theta
 from mcarma.observation import ObservationData
 from mcarma.simulate import simulate
 from mcarma.penalized import fit

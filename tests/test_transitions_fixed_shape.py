@@ -69,7 +69,7 @@ def _old_precompute(t_obs, F, G, Sigma,
             eigvals = np.linalg.eigvalsh(Q_i)
             if eigvals.min() < -1e-10:
                 # Full projection only when needed — rare
-                from mcarma.optimizer_utils import project_pd
+                from mcarma.parametrization import project_pd
                 Q_i = project_pd(Q_i)
 
             results[dt_key] = (Phi_i, Q_i)

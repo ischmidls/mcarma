@@ -6,10 +6,6 @@ autoregressive and moving-average dynamics, and the bands are linked through
 correlated random drivers. From one fit you get each band's variability
 timescales, its power spectrum, and how strongly the bands vary together.
 
-!!! note "Citing"
-    If you use `mcarma` in published work, please cite the two papers on the
-    [Citing](citing.md) page, which also has BibTeX entries.
-
 The data can have
 
 - irregular sampling and seasonal gaps,
@@ -61,4 +57,8 @@ means, and \(R_k\) the known measurement variance of observation \(k\). The
 [estimator page](guide/estimator.md) defines each piece.
 
 The package builds on single-band CARMA (Kelly et al. 2014) and the
-multiband damped random walk (Hu and Tak 2020). See [Citing](citing.md).
+multiband damped random walk (Hu and Tak 2020).
+
+!!! note "Citing"
+    If you use `mcarma` in published work, please cite the two papers on the
+    [Citing](citing.md) page, which also has BibTeX entries.

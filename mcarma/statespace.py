@@ -125,13 +125,13 @@ Dependencies
 - numpy for linear algebra operations
 - scipy.linalg.expm for matrix exponential
 - scipy.linalg.solve_continuous_lyapunov for Lyapunov equation
-- .optimizer_utils.project_pd for positive definiteness projection
+- .parametrization.project_pd for positive definiteness projection
 
 See Also
 --------
 - simulate() in mcarma.simulate uses these functions for exact simulation
 - kalman_filter() in mcarma.filter uses these for prediction steps
-- optimizer_utils.build_state_space constructs F, G, H for MCARMA models
+- parametrization.build_state_space constructs F, G, H for MCARMA models
 
 Raises
 ------
@@ -162,7 +162,7 @@ Typical usage within MCARMA pipeline:
 import warnings
 import numpy as np
 from scipy.linalg import expm, solve_continuous_lyapunov
-from .optimizer_utils import project_pd
+from .parametrization import project_pd
 
 # The public API: the names the docs site documents (tests/test_public_api.py).
 __all__ = ["stationary_cov", "transition_and_noise"]

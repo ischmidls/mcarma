@@ -156,7 +156,7 @@ def precompute_transitions_jax(t_obs, F, G, Sigma,
             min_eig = np.linalg.eigvalsh(Qs[ok]).min(axis=1)
             bad = np.flatnonzero(ok)[min_eig < -1e-10]
             if bad.size:
-                from mcarma.optimizer_utils import project_pd
+                from mcarma.parametrization import project_pd
                 for i in bad:
                     Qs[i] = project_pd(Qs[i])
         Phis[fallback] = 0.0

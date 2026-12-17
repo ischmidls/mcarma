@@ -130,6 +130,13 @@ The dashed lines mark one over the span of the light curve and one over the
 largest per-band median spacing between measurements. The data say little
 about the spectrum outside them.
 
+!!! tip "Reconstructing the light curve"
+    With the fit in hand, the smoother gives each band's expected value and
+    its uncertainty at any time, filling gaps from the other bands. See
+    [Reconstructing a light curve](guide/smoothing.md).
+
+    [![The g band of this quasar reconstructed from the MCARMA(2, 0) fit](img/smoothing-reconstruction.png)](guide/smoothing.md)
+
 ## Next
 
 - `examples/sdss_stripe82_demo.py` runs the same steps in magnitudes and draws

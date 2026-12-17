@@ -142,7 +142,7 @@ def _quad_root_mag_re(a1, a2):
 
     Complex arithmetic so the real (overdamped, disc>0) and complex
     (underdamped, disc<0) branches are handled uniformly, matching
-    optimizer_utils._ar_roots_from_factor exactly.
+    parametrization._ar_roots_from_factor exactly.
     """
     disc = (a1 * a1 - 4.0 * a2).astype(jnp.complex128)
     sq = jnp.sqrt(disc)
@@ -373,7 +373,7 @@ def build_objective(data, p, q, slopes=None,
         return P0
 
     def _project_pd(M, min_eig=1e-9):
-        # optimizer_utils.project_pd for one symmetric matrix.
+        # parametrization.project_pd for one symmetric matrix.
         M = 0.5 * (M + M.T)
         w, U = jnp.linalg.eigh(M)
         return (U * jnp.maximum(w, min_eig)) @ U.T

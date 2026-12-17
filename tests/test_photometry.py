@@ -24,7 +24,7 @@ from mcarma.photometry import (AB_ZEROPOINT_UJY, SDSS_ASINH_B, flux_to_mag,  # n
                                loglik_offset, mag_to_flux, normalize_bands,
                                rescale_sigma)
 from mcarma.observation import ObservationData                 # noqa: E402
-from mcarma.optimizer_utils import build_state_space           # noqa: E402
+from mcarma.parametrization import build_state_space           # noqa: E402
 from mcarma.kalman import loglik                               # noqa: E402
 
 K = np.log(10.0) / 2.5

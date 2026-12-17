@@ -21,8 +21,9 @@ penalty off.
 import numpy as np
 
 from .penalized import fit as fit_penalized
-from .model_utils import compute_aicc, count_params, build_perband_warm_theta
-from .optimizer_utils import build_state_space, unpack_params_jones
+from .selection import compute_aicc, count_params
+from .initial import build_perband_warm_theta
+from .parametrization import build_state_space, unpack_params_jones
 from .observation import ObservationData
 from .preprocess import center_bands
 from .priors import sigma_softbox

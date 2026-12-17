@@ -131,7 +131,7 @@ def timescales(theta, d, p, q):
         ``ma_roots`` (d, q) complex and ``tau_ma`` (d, q), the same for the MA
         zeros (empty when ``q == 0``).
     """
-    from .optimizer_utils import unpack_params_jones
+    from .parametrization import unpack_params_jones
     from .parameters import expand_jones_to_coeffs
 
     n_carma = d * p + d * q + d * (d + 1) // 2

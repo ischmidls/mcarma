@@ -7,7 +7,7 @@ bands, more so the higher their coherence with it.
 
 ```python
 import numpy as np
-from mcarma.rts import reconstruct_band     # imports JAX
+from mcarma.smoother import reconstruct_band     # imports JAX
 
 R = np.array([r[0, 0] for r in data.R_list])
 grid = np.linspace(data.t_obs.min(), data.t_obs.max(), 2000)
@@ -37,7 +37,7 @@ deviation grows toward the band's stationary standard deviation.
 smoothed mean and standard deviation at every observation time, the smoothed
 residuals `y_obs - yhat_smooth` for model checking, and the smoothed mean and
 standard deviation at any evaluation times and bands you pass.
-`mcarma.rts.plot_order_panels` and `plot_order_grid` draw reconstruction
-figures (they need the `plots` extra).
+`mcarma.plotting.plot_order_panels` and `plot_order_grid` draw reconstruction
+figures (they need the `plots` extra, not JAX).
 
 These modules import JAX at load time. See [Install](../install.md#jax-and-clusters).

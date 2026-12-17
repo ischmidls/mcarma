@@ -74,3 +74,9 @@ themselves.
 Two bands with coherence near 1 vary together at every timescale, though
 each with its own timescales and amplitude. Coherence near 0 means the
 bands vary independently.
+
+A fit can put \(\Sigma\) on the boundary of rank one, with every coherence
+equal to 1. The quasar in [Getting started](../getting-started.md) does: its
+selected MCARMA(2, 0) fit in flux has \(1 - \gamma^2_{jl} < 10^{-13}\) for
+every pair of bands, so one driver is shared by all five bands. The usual
+Hessian-based standard errors do not apply at that boundary.

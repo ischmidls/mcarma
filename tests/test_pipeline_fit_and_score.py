@@ -17,7 +17,7 @@ import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import mcarma.pipeline as PL  # noqa: E402
-from mcarma.model_utils import compute_aicc, count_params  # noqa: E402
+from mcarma.selection import compute_aicc, count_params  # noqa: E402
 
 
 class _Data:

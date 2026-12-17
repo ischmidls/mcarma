@@ -34,6 +34,13 @@ AICc is infinite.
 `compute_aicc(loglik, k, n)` computes the same number for a likelihood you
 computed yourself.
 
+![The r-band power spectrum of the Getting started quasar under each order](../img/orders-psd.png)
+
+The figure shows the r-band spectrum of the quasar in
+[Getting started](../getting-started.md) under each of the three fits. At
+high frequency (2,0) falls as \(f^{-4}\), while (1,0) and (2,1) fall as
+\(f^{-2}\); the (2,1) fit also has a peak near 300 days. AICc selects (2,0).
+
 ## Before you trust a comparison
 
 - **Convergence.** If an order's stage 2 did not converge, its log-likelihood

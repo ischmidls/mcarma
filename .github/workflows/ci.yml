@@ -5,10 +5,9 @@ name: ci
 # sdist carries the examples and their data, whether a clean install imports,
 # and whether importing mcarma still avoids pulling in jax.
 
+# Manual only: the account has no GitHub Actions minutes (2026-12-16), so the
+# checks run locally instead, as `task check` from the git pre-push hook.
 on:
-  push:
-    branches: [main]
-  pull_request:
   workflow_dispatch:
 
 jobs:

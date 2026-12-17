@@ -104,11 +104,11 @@ Notes
 
 import numpy as np
 from .statespace import stationary_cov
-from .optimizer_utils import project_pd
+from .parametrization import project_pd
 from .jax_transitions import precompute_transitions_jax
 
 # The public API: the names the docs site documents (tests/test_public_api.py).
-__all__ = ["smooth"]
+__all__ = ["reconstruct_band", "smooth"]
 
 
 def smooth(t_obs, y_obs, F, G, H, V, C_list, R_list, mu,
@@ -387,3 +387,59 @@ def smooth(t_obs, y_obs, F, G, H, V, C_list, R_list, mu,
         result["std_eval"]  = std_eval
 
     return result
+
+
+def reconstruct_band(t, y, band, R, F, G, H, V, ref_band, t_eval, mu=None):
+    """
+    Smoothed light curve of one band on a dense time grid, without refitting.
+
+    Runs the RTS smoother over the observed light curve at the given state
+    space and evaluates the reference band on ``t_eval``.
+
+    Parameters
+    ----------
+    t : ndarray of shape (n,)
+        Observation times.
+    y : ndarray of shape (n,)
+        Observed values, centered per band unless ``mu`` is given.
+    band : ndarray of int, shape (n,)
+        Band index of each observation.
+    R : ndarray of shape (n,)
+        Measurement-noise variance of each observation.
+    F : ndarray of shape (dp, dp)
+        Drift matrix, e.g. ``fit(...)["F"]``.
+    G : ndarray of shape (dp, d)
+        Input matrix.
+    H : ndarray of shape (d, dp)
+        Observation matrix.
+    V : ndarray of shape (d, d)
+        Covariance of the Wiener drivers (``fit(...)["Sigma"]``).
+    ref_band : int
+        Band to reconstruct.
+    t_eval : ndarray of shape (m,)
+        Times at which to evaluate it.
+    mu : ndarray of shape (d, 1), optional
+        Per-band mean. Defaults to zeros (centered data).
+
+    Returns
+    -------
+    dict
+        ``yhat`` and ``std`` on ``t_eval`` (each shape (m,)), and the
+        reference band's observations ``t_obs``, ``y_obs`` and ``R_obs``.
+    """
+    t = np.asarray(t, float)
+    y = np.asarray(y, float)
+    band = np.asarray(band, int)
+    R = np.asarray(R, float)
+    t_eval = np.asarray(t_eval, float)
+    d = H.shape[0]
+    C_list = [np.eye(d)[b:b + 1, :] for b in band]
+    R_list = [np.array([[r]]) for r in R]
+    if mu is None:
+        mu = np.zeros((d, 1))
+    bands_eval = np.full(len(t_eval), int(ref_band), dtype=int)
+    out = smooth(t, y, F, G, H, V, C_list, R_list, mu,
+                 t_eval=t_eval, bands_eval=bands_eval)
+    m = band == int(ref_band)
+    return {"yhat": out["yhat_eval"], "std": out["std_eval"],
+            "t_obs": t[m], "y_obs": y[m], "R_obs": np.asarray(R, float)[m]}

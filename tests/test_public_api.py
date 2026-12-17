@@ -14,7 +14,7 @@ import pytest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PKG = os.path.join(ROOT, "mcarma")
-SHIM_OR_INIT = {"__init__", "fit"}
+SHIM_OR_INIT = {"__init__", "fit", "rts", "model_utils", "optimizer_utils"}
 
 
 def _documented():
@@ -75,3 +75,32 @@ def test_old_module_name_warns_and_keeps_function():
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         import mcarma.penalized  # noqa: F401  (the new name warns about nothing)
+
+
+def test_rts_shim_warns_and_points_to_new_homes():
+    import importlib
+    rts = importlib.import_module("mcarma.rts")
+    from mcarma import plotting
+    with pytest.warns(FutureWarning):
+        assert rts.plot_order_panels is plotting.plot_order_panels
+    with pytest.warns(FutureWarning):
+        assert rts._BAND_COLOR == plotting._BAND_COLOR
+    with pytest.raises(AttributeError):
+        rts.not_a_name
+
+
+@pytest.mark.parametrize("old, name, new", [
+    ("model_utils", "compute_aicc", "selection"),
+    ("model_utils", "build_perband_warm_theta", "initial"),
+    ("model_utils", "_hessian_from_manual_fd", "diagnostics"),
+    ("optimizer_utils", "unpack_params_jones", "parametrization"),
+    ("optimizer_utils", "project_pd", "parametrization"),
+])
+def test_split_module_shims_warn_and_point_to_new_homes(old, name, new):
+    import importlib
+    shim = importlib.import_module("mcarma." + old)
+    target = importlib.import_module("mcarma." + new)
+    with pytest.warns(FutureWarning, match=new):
+        assert getattr(shim, name) is getattr(target, name)
+    with pytest.raises(AttributeError):
+        shim.not_a_name

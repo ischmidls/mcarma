@@ -19,7 +19,7 @@ The SE backend is selected by ``se``:
 import numpy as np
 
 from mcarma.penalized import fit
-from mcarma.model_utils import compute_aicc, count_params
+from mcarma.selection import compute_aicc, count_params
 from mcarma.inference import standard_errors
 
 # Internal module: nothing here is public API (tests/test_public_api.py).

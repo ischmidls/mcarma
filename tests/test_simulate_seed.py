@@ -6,7 +6,7 @@ light curve each time and no earlier simulated curve can be rebuilt from its rec
 import numpy as np
 
 from mcarma.observation import ObservationData
-from mcarma.optimizer_utils import pack_params_jones
+from mcarma.parametrization import pack_params_jones
 from mcarma.simulate import simulate
 
 

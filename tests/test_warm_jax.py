@@ -17,7 +17,7 @@ import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import mcarma.penalized  # noqa: E402,F401  (load the submodule)
 from mcarma.estimate import AR_BAND_LAMBDA, MA_BAND_LAMBDA  # noqa: E402
-from mcarma.model_utils import build_perband_warm_theta  # noqa: E402
+from mcarma.initial import build_perband_warm_theta  # noqa: E402
 
 # mcarma.fit names the public function, so fetch the submodule itself.
 F = sys.modules["mcarma.penalized"]

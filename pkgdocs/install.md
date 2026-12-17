@@ -10,7 +10,7 @@ Optional extras:
 
 | extra | adds | needed for |
 | --- | --- | --- |
-| `plots` | matplotlib | the example figures and `mcarma.rts` plotting helpers |
+| `plots` | matplotlib | the example figures and `mcarma.plotting` helpers |
 | `numdiff` | numdifftools | the finite-difference Hessian fallback |
 | `analysis` | pandas, statsmodels | the analysis scripts in the research repository |
 | `docs` | mkdocs-material, mkdocstrings | building this site |
@@ -35,8 +35,7 @@ pytest
 
 - `mcarma.jax_loglik`, the analytic gradient and Hessian,
 - `mcarma.jax_transitions`,
-- `mcarma.smoother`, the Rauch-Tung-Striebel smoother,
-- `mcarma.rts`, light-curve reconstruction built on the smoother.
+- `mcarma.smoother`, the Rauch-Tung-Striebel smoother and `reconstruct_band`.
 
 `fit(..., use_jax_grad=True)` (the default) imports `mcarma.jax_loglik` inside
 the call. On a shared cluster, run fits inside a job, not on a login node:
