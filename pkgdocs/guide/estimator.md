@@ -24,6 +24,11 @@ Y_k = \mu_{b_k} + (H Z(t_k))_{b_k} + \varepsilon_k, \qquad \varepsilon_k \sim N(
 | \(\Sigma\) | \(d \times d\) | covariance of the drivers \(B(t)\), a \(d\)-dimensional Brownian motion | yes |
 | \(\mu\) | \(d\) | band means | yes |
 
+Both papers write the driver covariance as \(V = D_\sigma R D_\sigma\), with
+\(D_\sigma\) the diagonal of per-band SDs and \(R\) the correlation matrix; the
+code and these pages call it `Sigma` (\(\Sigma\)). The \(R_k\) in the table
+above is a measurement-error variance, a different quantity from the papers' \(R\).
+
 Band \(b\)'s AR polynomial is \(a_b(s) = s^p + \alpha_{b,1}s^{p-1} + \dots + \alpha_{b,p}\)
 and its MA polynomial is \(m_b(s) = 1 + \beta_{b,1}s + \dots + \beta_{b,q}s^q\).
 The AR and MA coefficient matrices are diagonal across bands, so the bands

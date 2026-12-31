@@ -46,7 +46,7 @@ def test_mle_cov_none_is_plain():
     data = _data()
     c_none, _ = I.mle_cov(THETA, data, P, Q)
     c_plain, _ = I.mle_cov(THETA, data, P, Q, dict(PLAIN_PK))
-    assert np.array_equal(c_none, c_plain)
+    assert np.array_equal(c_none, c_plain, equal_nan=True)  # NaN where the Hessian is flat
 
 
 def test_mle_cov_slopes_reach_objective():
@@ -54,10 +54,14 @@ def test_mle_cov_slopes_reach_objective():
     c_trend, _ = I.mle_cov(THETA, _data(slopes=s), P, Q, slopes=s)
     c_flat, _ = I.mle_cov(THETA, _data(), P, Q)
     # equal up to finite-difference noise (~1e-5 relative) ...
-    assert np.allclose(c_trend, c_flat, rtol=1e-3, atol=1e-6)
+    # (THETA is not a maximum: coordinates whose pseudo-inverse variance is not
+    # positive are NaN on both sides, and must be NaN in the same places.)
+    assert np.allclose(c_trend, c_flat, rtol=1e-3, atol=1e-6, equal_nan=True)
     # ... and leaving the trend out of the objective changes the answer
     c_miss, _ = I.mle_cov(THETA, _data(slopes=s), P, Q)
-    assert not np.allclose(c_miss, c_flat, rtol=1e-2, atol=1e-4)
+    ok = np.isfinite(c_miss) & np.isfinite(c_flat)
+    assert ok.any()
+    assert not np.allclose(c_miss[ok], c_flat[ok], rtol=1e-2, atol=1e-4)
 
 
 class _Rec:

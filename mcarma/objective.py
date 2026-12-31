@@ -84,6 +84,36 @@ from .kalman import loglik
 # The public API: the names the docs site documents (tests/test_public_api.py).
 __all__ = ["neg_loglik"]
 
+FAILURE_VALUE = 1e10
+"""What ``neg_loglik`` and the JAX objectives return where the likelihood
+cannot be evaluated (a non-stationary F, a non-finite filter). It is finite on
+purpose, so a line search can back away from it, which also means it looks
+like an ordinary number to anything that does not check for it."""
+
+FAILURE_THRESHOLD = 1e9
+"""Any objective value at or above this is read as the failure value."""
+
+# Errors that mean "this theta has no likelihood" rather than "the code is
+# wrong". Only these become the failure value; anything else (a TypeError from
+# a bad argument, say) propagates, so a programming error cannot pass for a
+# region of parameter space where the likelihood fails.
+NUMERICAL_ERRORS = (np.linalg.LinAlgError, FloatingPointError, ValueError,
+                    ZeroDivisionError, OverflowError)
+
+
+def is_failure_value(v):
+    """True if ``v`` is not finite or is the objective's failure value.
+
+    Every consumer of an objective value (optimizer results, gradient
+    certificates, Hessians, AICc) should test with this rather than with
+    ``np.isfinite`` alone: the failure value is finite.
+    """
+    try:
+        v = float(v)
+    except (TypeError, ValueError):
+        return True
+    return (not np.isfinite(v)) or v >= FAILURE_THRESHOLD
+
 
 def _ar_root_magnitudes(ar_factors):
     """Return the moduli ``|root|`` of all AR roots for one band.
@@ -556,14 +586,14 @@ def neg_loglik(theta, data, p, q, slopes=None,
 
         lambda_max_real = np.max(np.real(np.linalg.eigvals(F)))
         if lambda_max_real >= -1e-4:
-            return 1e10
+            return FAILURE_VALUE
 
         ll = loglik(data.t_obs, data.y_obs, F, G, H, Sigma,
                     data.C_list, data.R_list, mu_vec,
                     slopes=slopes,
                     lambda_max_real=lambda_max_real)
         if not np.isfinite(ll):
-            return 1e10
+            return FAILURE_VALUE
 
         # AR/MA observable-band prior. Default (both None) keeps the legacy
         # near-hard hinge; otherwise use the soft log-frequency prior instead.
@@ -660,9 +690,8 @@ def neg_loglik(theta, data, p, q, slopes=None,
             ridge = ridge + 0.5 * corr_ridge_lambda * np.sum(R[iu] ** 2)
 
         return -ll + penalty + ridge
-        # return -ll
-    except Exception:
-        return 1e10
+    except NUMERICAL_ERRORS:
+        return FAILURE_VALUE
 
 
 PRECOND_CLAMP = 1e3

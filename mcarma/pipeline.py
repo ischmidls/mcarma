@@ -26,6 +26,13 @@ from mcarma.inference import standard_errors
 __all__ = []
 
 
+def _se_diag(cov):
+    """sqrt of the covariance diagonal; NaN where a variance is negative or
+    NaN (it was clipped to SE 0)."""
+    dg = np.diag(np.asarray(cov, float))
+    return np.where(dg >= 0, np.sqrt(np.abs(dg)), np.nan).tolist()
+
+
 def fit_and_score(data, p, q, *, warm_theta=None, prior_kwargs=None,
                   fit_kwargs=None, se="hess_inv_diag", use_jax=False,
                   hess_method="rich", n_obs=None):
@@ -71,7 +78,7 @@ def fit_and_score(data, p, q, *, warm_theta=None, prior_kwargs=None,
         # Raw BFGS inverse-Hessian diagonal (the legacy LSST SE). None when the fit
         # exposed no hess_inv -- NO FD fallback, so behavior is byte-identical.
         if hess_inv is not None:
-            se_theta = np.sqrt(np.maximum(np.diag(np.asarray(hess_inv)), 0)).tolist()
+            se_theta = _se_diag(hess_inv)
             out["se_theta"] = se_theta
             out["se_backend"] = "bfgs_hess_inv_diag"
         return out
@@ -79,10 +86,13 @@ def fit_and_score(data, p, q, *, warm_theta=None, prior_kwargs=None,
     # Otherwise route through the shared SE dispatcher (full covariance).
     # The SE must differentiate the objective `fit` used: with no prior that is
     # neg_loglik's defaults ({}), not the plain likelihood that None selects.
+    # The fit's slopes, wherever the caller put them: the SE Hessian has to be
+    # of the same likelihood (they were not forwarded before 2026-12-21).
+    slopes = (fit_kwargs or {}).get("slopes", (prior_kwargs or {}).get("slopes"))
     seres = standard_errors(theta, data, p, q, result=result,
                             prior_kwargs=(prior_kwargs or {}), source=se,
                             use_jax=use_jax,
-                            hess_method=hess_method)
+                            hess_method=hess_method, slopes=slopes)
     cov = seres["cov"]
     out["theta_se"] = np.asarray(seres["theta_se"])
     out["cov"] = cov
@@ -90,5 +100,5 @@ def fit_and_score(data, p, q, *, warm_theta=None, prior_kwargs=None,
     out["se_backend"] = seres["se_backend"]
     out["grad_norm_map"] = seres["grad_norm_map"]
     if cov is not None:
-        out["se_theta"] = np.sqrt(np.maximum(np.diag(np.asarray(cov)), 0)).tolist()
+        out["se_theta"] = _se_diag(cov)
     return out

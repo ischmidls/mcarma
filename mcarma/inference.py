@@ -20,6 +20,7 @@ import warnings
 import numpy as np
 
 from mcarma.penalized import neg_loglik
+from mcarma.objective import FAILURE_VALUE, is_failure_value
 from mcarma.reporting import chol_jacobian, chol_theta_to_sigma
 from mcarma.stage2 import PLAIN_PK
 
@@ -36,6 +37,13 @@ def _resolve_prior(prior_kwargs):
     get that objective now.
     """
     return dict(PLAIN_PK) if prior_kwargs is None else dict(prior_kwargs)
+
+
+def _split_slopes(pk, slopes):
+    """Take ``slopes`` out of a penalty dict, so it cannot be passed twice to
+    ``neg_loglik`` (a TypeError before 2026-12-21). The explicit argument wins."""
+    from_pk = pk.pop("slopes", None)
+    return from_pk if slopes is None else slopes
 
 
 # ===========================================================================
@@ -120,15 +128,47 @@ def mle_cov(theta_fit, data, p, q, prior_kwargs=None, use_jax=False,
         Whether the Hessian was positive definite.
     """
     pk = _resolve_prior(prior_kwargs)
+    slopes = _split_slopes(pk, slopes)
     pen = lambda th: neg_loglik(th, data, p, q, slopes=slopes, **pk)
-    H = approx_hessian(pen, theta_fit)
+    n = np.asarray(theta_fit).size
+    if is_failure_value(pen(theta_fit)):
+        # The FD Hessian of a constant failure value is zero.
+        return np.full((n, n), np.nan), False
+    return _cov_from_hessian(approx_hessian(pen, theta_fit))
+
+
+def _cov_from_hessian(H):
+    """Covariance and PD flag from a Hessian of the negative log-likelihood.
+
+    Returns ``(cov, pd)``. A Hessian with a non-finite entry gives an all-NaN
+    covariance. Where H is not PD the pseudo-inverse is used as before, but a
+    coordinate whose pseudo-inverse variance is not positive gets NaN in its
+    row and column: pinv gives variance 0 along a direction of zero curvature,
+    where the variance is unbounded, and an all-zero Hessian (taken over the
+    objective's failure value) used to come back as SE 0 everywhere.
+    """
+    H = np.asarray(H, float)
+    n = H.shape[0]
+    if not np.isfinite(H).all():
+        return np.full((n, n), np.nan), False
+    H = 0.5 * (H + H.T)
     evals = np.linalg.eigvalsh(H)
-    if np.any(evals <= 0):
-        return np.linalg.pinv(H), False
-    try:
-        return np.linalg.inv(H), True
-    except np.linalg.LinAlgError:
-        return np.linalg.pinv(H), False
+    if np.all(evals > 0):
+        try:
+            return np.linalg.inv(H), True
+        except np.linalg.LinAlgError:
+            pass
+    cov = np.linalg.pinv(H)
+    bad = ~(np.diag(cov) > 0)
+    cov[bad, :] = np.nan
+    cov[:, bad] = np.nan
+    return cov, False
+
+
+def _se(var):
+    """sqrt of a variance; NaN for a negative or NaN one (was clipped to 0)."""
+    var = float(var)
+    return float(np.sqrt(var)) if var >= 0 else float("nan")
 
 
 def _fd_grad_norm(fn, x, eps=1e-5):
@@ -144,8 +184,8 @@ def _fd_grad_norm(fn, x, eps=1e-5):
 def _jax_se_objs(data, p, q, pk, slopes=None):
     """(value_and_grad, hessian) JAX callables for the SE path, or (None, None).
 
-    Only when jax_loglik can represent the (p,q)+prior config (p in 1,2; q in
-    0,1; no pooling/pole-zero) AND a soft band prior is active (the legacy hinge
+    Only when jax_loglik can represent the (p,q)+prior config (any p >= 1 with
+    q < p since 0.4.1; no pooling/pole-zero) AND a soft band prior is active (the legacy hinge
     is not mirrored). Used by polished_cov / mle_cov to replace the FD re-polish
     + FD Hessian -- exact, ~80x faster, identical SEs (validated _diag_jaxhess)."""
     try:
@@ -247,6 +287,7 @@ def polished_cov(theta_fit, data, p, q, prior_kwargs=None,
     """
     import scipy.optimize as so
     pk = _resolve_prior(prior_kwargs)
+    slopes = _split_slopes(pk, slopes)
     pen = lambda th: float(neg_loglik(th, data, p, q, slopes=slopes, **pk))
 
     jax_vg, jax_hess = (_jax_se_objs(data, p, q, pk, slopes=slopes)
@@ -287,6 +328,12 @@ def polished_cov(theta_fit, data, p, q, prior_kwargs=None,
 
     x = np.array(theta_fit, dtype=float)
     f_prev = pen(x)
+    if is_failure_value(f_prev):
+        # No likelihood at the start: the JAX gradient there is the failure
+        # return's zeros (gn = 0 passed as converged) and the Hessian is zero
+        # (SE 0). Report the failure instead.
+        n = x.size
+        return x, np.full((n, n), np.nan), False, float("nan"), backend + "+failed"
     gn = grad_norm(x)
     for r in range(max_rounds):
         meth = "BFGS" if (r % 2) else "L-BFGS-B"
@@ -298,18 +345,24 @@ def polished_cov(theta_fit, data, p, q, prior_kwargs=None,
                 res = so.minimize(fun, x, jac=True, method=meth, options=opt)
             else:
                 res = so.minimize(pen, x, method=meth, options=opt)
+        # The optimizer's res.fun is the JAX value under use_jax. JAX and numpy
+        # disagree near the boundary (AUDIT.md Q1), and a polished point where the
+        # numpy objective has no value, or a worse one, was accepted on the JAX
+        # value alone (SE pass, REVISION-FLUX.md item E). Every round is scored on
+        # the numpy objective and kept only if it does not make it worse.
+        f_new = pen(res.x) if np.all(np.isfinite(res.x)) else FAILURE_VALUE
+        if is_failure_value(res.fun) or is_failure_value(f_new) \
+                or f_new > f_prev + 1e-8 * max(1.0, abs(f_prev)):
+            # Keep the last good point rather than step onto a failed one.
+            break
         gn = grad_norm(res.x)
-        improved = f_prev - res.fun
+        improved = f_prev - f_new
         x = res.x
-        f_prev = res.fun
+        f_prev = f_new
         if gn < gtol or (improved < 1e-7 and r >= 1):
             break
 
-    H = hess_at(x)
-    H = 0.5 * (H + H.T)
-    evals = np.linalg.eigvalsh(H)
-    pd = bool(np.all(evals > 0))
-    cov = np.linalg.inv(H) if pd else np.linalg.pinv(H)
+    cov, pd = _cov_from_hessian(hess_at(x))
     return x, cov, pd, gn, backend
 
 
@@ -326,7 +379,7 @@ def extract_alpha11(theta, cov):
     ``theta`` is the packed parameter vector and ``cov`` its covariance matrix,
     of shape (n_theta, n_theta); only ``cov[0, 0]`` is used."""
     log_a = float(theta[0])
-    se_log = float(np.sqrt(max(cov[0, 0], 0.0)))
+    se_log = _se(cov[0, 0])
     raw = float(np.exp(log_a))
     se_raw = float(raw * se_log)   # delta method: d(exp x)/dx = exp x
     return {"log": log_a, "log_se": se_log, "raw": raw, "raw_se": se_raw}
@@ -344,7 +397,7 @@ def extract_b11(theta, cov, p, q, d):
         return {"log": np.nan, "log_se": np.nan, "raw": np.nan, "raw_se": np.nan}
     idx = p * d
     log_b = float(theta[idx])
-    se_log = float(np.sqrt(max(cov[idx, idx], 0.0)))
+    se_log = _se(cov[idx, idx])
     raw = float(np.exp(log_b))
     se_raw = float(raw * se_log)
     return {"log": log_b, "log_se": se_log, "raw": raw, "raw_se": se_raw}
@@ -404,7 +457,7 @@ def extract_rho12(theta, cov, p, q, d, diag_load_lambda=0.0):
         g[i * (i + 3) // 2] = dA * (lam / d + (1.0 if i == 0 else 0.0)) \
                             + dB * (lam / d + (1.0 if i == 1 else 0.0))
     var = float(g @ cov_sig @ g)
-    return {"value": float(rho), "se": float(np.sqrt(max(var, 0.0)))}
+    return {"value": float(rho), "se": _se(var)}
 
 
 # ===========================================================================

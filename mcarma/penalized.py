@@ -34,6 +34,7 @@ from .observation import ObservationData
 from .initial import (prepare_initial_params, prepare_initial_params_safe,  # noqa: F401
                       _underdamped_ar_reset, _overdamped_ar_reset)
 from .objective import (neg_loglik, curvature_scales, curvature_scales_at,  # noqa: F401
+                        is_failure_value, NUMERICAL_ERRORS,
                         precondition_objective, unscale_result, PRECOND_CLAMP,
                         _ar_root_magnitudes, _ma_root_magnitudes,
                         _observational_identifiability, _observational_identifiability_penalty,
@@ -464,8 +465,13 @@ def fit(data, p, q=0, n_restarts=20, method="BFGS",
         nonlocal n_attempted, n_finite, best_label, best_nit, best_nfev
 
         n_attempted += 1
-        if not np.isfinite(res.fun):
-            _log.info(f"[fit] {label}: non-finite, skipping")
+        # The failure value is finite, so np.isfinite alone lets it through. A
+        # BFGS run started where the JAX objective fails gets (1e10, zeros) at
+        # x0, stops there and reports success; without this test that x0 came
+        # back as the fit whenever every restart failed.
+        if is_failure_value(res.fun):
+            _log.info(f"[fit] {label}: objective failed (value {res.fun:.3g}), "
+                      f"skipping")
             return
         n_finite += 1
 
@@ -575,8 +581,10 @@ def fit(data, p, q=0, n_restarts=20, method="BFGS",
                     data.C_list, data.R_list, mu_fitted,
                     slopes=slopes, lambda_max_real=_lmax,
                 ))
-            except Exception:
-                loglik_pure = ll
+            except NUMERICAL_ERRORS:
+                # NaN, not the penalized ll: AICc on a penalized value would
+                # be a different criterion, reported under the same name.
+                loglik_pure = float("nan")
 
             best_result = {
                 "F": F_,
@@ -746,7 +754,7 @@ def fit(data, p, q=0, n_restarts=20, method="BFGS",
                     jax_fun = None
             else:
                 _log.warning("[fit] use_jax_grad requested but config unsupported "
-                      "(need p in 1,2 / q in 0,1, soft band prior, no pooling); "
+                      "(need q < p, a soft band prior, no pooling); "
                       "using FD gradient")
 
         # Curvature preconditioning (opt-in via precondition="curvature").
@@ -796,7 +804,9 @@ def fit(data, p, q=0, n_restarts=20, method="BFGS",
             raise ValueError(f"fd_value must be 'numpy' or 'jax', got {fd_value!r}")
         if fd_value == "jax" and jax_fun is None:
             from .jax_loglik import supports as _jax_supports, make_scipy_value
-            if _jax_supports(p, q, ar_pool_lambda, ma_pool_lambda, pole_zero_lambda):
+            # The compiled copy of neg_loglik (numpy_mirror) covers p <= 2, q <= 1.
+            if (p <= 2 and q <= 1
+                    and _jax_supports(p, q, ar_pool_lambda, ma_pool_lambda, pole_zero_lambda)):
                 try:
                     fd_fun = make_scipy_value(
                         data, p, q, slopes=slopes,

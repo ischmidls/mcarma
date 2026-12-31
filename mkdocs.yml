@@ -8,6 +8,8 @@ strict: true
 
 theme:
   name: material
+  logo: img/logo.png        # header logo; replace pkgdocs/img/logo.png
+  favicon: img/logo.png     # browser tab icon
   features:
     - navigation.sections
     - navigation.top
@@ -30,6 +32,8 @@ markdown_extensions:
   - toc: {permalink: true}
   - tables
   - def_list
+  - attr_list
+  - md_in_html
 
 extra_javascript:
   - javascripts/mathjax.js

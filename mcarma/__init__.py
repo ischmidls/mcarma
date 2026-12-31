@@ -56,7 +56,7 @@ from .reporting import sigma_to_var_corr, coherence, timescales
 # The one place the version is written. pyproject.toml derives the
 # distribution version from this attribute, so the two cannot drift; they
 # already had, with this file saying 0.1 while everything else said 0.1.1.
-__version__ = "0.4.0"
+__version__ = "0.4.1"
 
 __all__ = [
     "ObservationData",

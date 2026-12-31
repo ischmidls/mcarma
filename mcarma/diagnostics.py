@@ -171,27 +171,39 @@ def kalman_innovations(data: ObservationData, result: Dict) -> np.ndarray:
     ndarray of shape (n,)
         Innovation divided by its predicted standard deviation, per observation.
     """
-    from mcarma.statespace import stationary_cov, transition_and_noise
+    from mcarma.statespace import (stationary_cov, transition_and_noise,
+                                   balance_state_space, stationary_init,
+                                   floor_pd_relative)
+    from scipy.linalg import expm
 
     F, G, H_mat = result["F"], result["G"], result["H"]
     Sigma = result["Sigma"]
     mu = result["mu"]
     state_dim = F.shape[0]
     n = data.n
+    p_order = state_dim // Sigma.shape[0]
+    if p_order >= 3:     # balanced coordinates, as kalman.loglik (0.4.1)
+        F, G, H_mat, _ = balance_state_space(F, G, H_mat, Sigma.shape[0])
 
     C_eff = np.array([data.C_list[k] @ H_mat for k in range(n)])[:, 0, :]
     mu_sc = np.array([(data.C_list[k] @ mu)[0, 0] for k in range(n)])
     R_sc = np.array([data.R_list[k][0, 0] for k in range(n)])
 
     x = np.zeros(state_dim)
-    P = stationary_cov(F, G, Sigma)
+    P = (stationary_init(F, G, Sigma, p_order) if p_order >= 3
+         else stationary_cov(F, G, Sigma))
+    P0 = P
     innovations = np.zeros(n)
     S_vals = np.zeros(n)
 
     for k in range(n):
         if k > 0:
             dt = data.t_obs[k] - data.t_obs[k - 1]
-            Phi, Qd = transition_and_noise(F, G, Sigma, dt)
+            if p_order >= 3:
+                Phi = expm(F * dt)
+                Qd = floor_pd_relative(P0 - Phi @ P0 @ Phi.T)
+            else:
+                Phi, Qd = transition_and_noise(F, G, Sigma, dt)
             x = Phi @ x
             P = Phi @ P @ Phi.T + Qd
             P = 0.5 * (P + P.T)

@@ -133,7 +133,11 @@ def test_same_likelihood_as_old_code(monkeypatch, d, p, q):
     new, old = np.array(new), np.array(old)
     assert np.isfinite(new).sum() >= 20
     rel = np.abs(new - old) / np.maximum(np.abs(old), 1.0)
-    assert rel.max() <= 1e-12, rel.max()
+    # 1e-12 until 2026-12-21. Since then p <= 2 takes the closed-form Phi
+    # (jax_transitions.phi_companion) while _old_precompute still calls expm;
+    # the two agree to ~2e-10 relative in Phi, ~2e-12 in the likelihood here.
+    # tests/test_oracle_loglik.py checks both against the exact density.
+    assert rel.max() <= 1e-10, rel.max()
 
 
 def test_one_compile_per_light_curve():

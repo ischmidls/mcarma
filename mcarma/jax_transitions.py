@@ -23,10 +23,11 @@ matches the defining integral to floating-point precision.
 
 Guards retained
 ---------------
-- Non-finite fallback: if ``jax_expm(F·dt)`` is non-finite (only when F is
-  near-unstable, i.e. an out-of-range parameter during optimisation), that dt
-  falls back to ``Phi = 0, Q = P_stationary``.
-- ``Q`` is symmetrised (``0.5*(Q+Q.T)``) and projected to PSD only if a tiny
+- For p <= 2, Phi is the closed form per band (``phi_companion``), not
+  ``expm``, which overflowed at fast AR roots over seasonal gaps.
+- Non-finite fallback: if Phi or Q is non-finite for a dt, that dt falls back
+  to ``Phi = 0, Q = P_stationary``.
+- ``Q`` is symmetrised (``0.5*(Q+Q.T)``) and clipped to PSD only if a tiny
   negative eigenvalue appears.
 """
 
@@ -64,6 +65,138 @@ def _lyap_batch(F_j, P0_j, dts):
         return Phi, Q
 
     return jax.vmap(single)(dts)
+
+
+def companion_coeffs(a1, a2, dt):
+    """
+    Closed-form ``exp(F_b dt)`` for one band's 2x2 companion block.
+
+    For ``F_b = [[0, 1], [-a2, -a1]]`` (characteristic polynomial
+    ``s^2 + a1 s + a2``, both roots in the left half plane when a1, a2 > 0),
+    Sylvester's formula gives ``exp(F_b dt) = c0 I + c1 F_b``. Returns
+    ``(c0, c1, c22)`` with ``c22 = c0 - a1 c1``, so the block is
+    ``[[c0, c1], [-a2 c1, c22]]``. Arrays broadcast.
+
+    With ``m = -a1/2`` and ``s = a1^2/4 - a2`` the roots are ``m +- sqrt(s)``
+    and ``c1 = e^{m dt} sinh(sqrt(s) dt)/sqrt(s)``,
+    ``c0 = e^{m dt} (cosh(sqrt(s) dt) - m sinh(sqrt(s) dt)/sqrt(s))``, both
+    entire in s. Three branches:
+
+    - ``|s| dt^2 < 1e-3``: Taylor series in ``s dt^2`` (near-critical damping,
+      where the root form loses precision); truncation error below 1e-16.
+    - ``s > 0`` (overdamped): written with the slow root
+      ``r_s = -a2/(a1/2 + sqrt(s))`` (no cancellation) as
+      ``e^{r_s dt}`` times terms in ``e^{-2 sqrt(s) dt}``, so a fast root and a
+      long gap underflow to 0 instead of overflowing.
+    - ``s < 0`` (underdamped): cos/sin of ``sqrt(-s) dt``.
+
+    ``jax.scipy.linalg.expm`` (scaling and squaring) overflowed at fast AR
+    roots and seasonal gaps; this replaces it for p <= 2 (AUDIT.md, Step 0).
+    Each branch receives a safe argument where it is not selected, so the
+    gradient has no NaN from the unused branches.
+    """
+    m = -0.5 * a1
+    s = 0.25 * a1 * a1 - a2
+    z = s * dt * dt
+    small = jnp.abs(z) < 1e-3
+    em = jnp.exp(m * dt)
+
+    zs = jnp.where(small, z, 0.0)
+    S1 = 1.0 + zs / 6.0 + zs * zs / 120.0 + zs ** 3 / 5040.0   # sinh(x)/x
+    C = 1.0 + zs / 2.0 + zs * zs / 24.0 + zs ** 3 / 720.0       # cosh(x)
+    c1_ser = em * dt * S1
+    c0_ser = em * (C - m * dt * S1)
+    c22_ser = em * (C + m * dt * S1)
+
+    pos = (~small) & (s > 0.0)
+    dl = jnp.sqrt(jnp.where(pos, s, 1.0))
+    rs = -a2 / (0.5 * a1 + dl)                  # slow root m + sqrt(s)
+    er = jnp.exp(rs * dt)
+    e2 = jnp.exp(-2.0 * dl * dt)
+    sh = -jnp.expm1(-2.0 * dl * dt) / (2.0 * dl)   # e^{-sqrt(s) dt} sinh/sqrt(s)
+    c1_h = er * sh
+    c0_h = er * (e2 + (dl - m) * sh)
+    c22_h = er * (e2 + rs * sh)
+
+    neg = (~small) & (s < 0.0)
+    w = jnp.sqrt(jnp.where(neg, -s, 1.0))
+    sw = jnp.sin(w * dt) / w
+    cw = jnp.cos(w * dt)
+    c1_t = em * sw
+    c0_t = em * (cw - m * sw)
+    c22_t = em * (cw + m * sw)
+
+    def pick(a, b, c):
+        return jnp.where(small, a, jnp.where(pos, b, c))
+
+    return (pick(c0_ser, c0_h, c0_t), pick(c1_ser, c1_h, c1_t),
+            pick(c22_ser, c22_h, c22_t))
+
+
+def phi_companion(p, a, dts):
+    """
+    ``exp(F dt)`` for each dt, for a lag-major block-companion F with p <= 2.
+
+    Parameters
+    ----------
+    p : int, 1 or 2
+    a : tuple of arrays of shape (d,)
+        ``(a0,)`` for p = 1 (``F = -diag(a0)``); ``(a1, a2)`` for p = 2
+        (``F = [[0, I], [-diag(a2), -diag(a1)]]``).
+    dts : array of shape (k,)
+
+    Returns
+    -------
+    array of shape (k, d p, d p)
+    """
+    if p == 1:
+        (a0,) = a
+        e = jnp.exp(-a0[None, :] * dts[:, None])          # (k, d)
+        return jax.vmap(jnp.diag)(e)
+    a1, a2 = a
+    c0, c1, c22 = companion_coeffs(a1[None, :], a2[None, :], dts[:, None])
+    D = jax.vmap(jnp.diag)
+    top = jnp.concatenate([D(c0), D(c1)], axis=2)
+    bot = jnp.concatenate([D(-a2[None, :] * c1), D(c22)], axis=2)
+    return jnp.concatenate([top, bot], axis=1)
+
+
+def companion_structure(F):
+    """
+    ``(p, a)`` if F is a lag-major block-companion drift with p <= 2, else None.
+
+    ``a`` is as in ``phi_companion``. Every p <= 2 model from
+    ``statespace.build_state_space`` has this form; balanced p >= 3 models
+    do not, and keep ``expm``.
+    """
+    F = np.asarray(F, dtype=float)
+    n = F.shape[0]
+    off = F - np.diag(np.diag(F))
+    if not off.any():
+        return 1, (-np.diag(F),)
+    if n % 2:
+        return None
+    d = n // 2
+    A, B, C, Dm = F[:d, :d], F[:d, d:], F[d:, :d], F[d:, d:]
+    if (A.any() or not np.array_equal(B, np.eye(d))
+            or (C - np.diag(np.diag(C))).any()
+            or (Dm - np.diag(np.diag(Dm))).any()):
+        return None
+    return 2, (-np.diag(Dm), -np.diag(C))
+
+
+@jax.jit
+def _lyap_batch_p1(a0, P0_j, dts):
+    Phis = phi_companion(1, (a0,), dts)
+    Qs = P0_j[None] - jnp.einsum("kij,jl,kml->kim", Phis, P0_j, Phis)
+    return Phis, 0.5 * (Qs + jnp.transpose(Qs, (0, 2, 1)))
+
+
+@jax.jit
+def _lyap_batch_p2(a1, a2, P0_j, dts):
+    Phis = phi_companion(2, (a1, a2), dts)
+    Qs = P0_j[None] - jnp.einsum("kij,jl,kml->kim", Phis, P0_j, Phis)
+    return Phis, 0.5 * (Qs + jnp.transpose(Qs, (0, 2, 1)))
 
 
 def _bucket(k):
@@ -112,10 +245,13 @@ def precompute_transitions_jax(t_obs, F, G, Sigma,
     state), as before. Until 2026-12 only the remaining gaps were sent, so the
     batch shape changed with theta and each new shape triggered a compile.
 
-    Overflow guard: if ``expm`` gives non-finite values for a gap (F near
-    unstable), that gap also falls back to ``Phi = 0, Q = P_stationary``.
-    ``Q`` is symmetrised and projected to the PSD cone only when its smallest
-    eigenvalue is below -1e-10.
+    Phi: for p <= 2 (``companion_structure``) the closed form
+    ``phi_companion``, which cannot overflow; otherwise ``expm``. Since
+    2026-12-21; before, ``expm`` overflowed at fast AR roots and long gaps
+    (AUDIT.md). If Phi or Q is still non-finite for a gap, that gap falls back
+    to ``Phi = 0, Q = P_stationary``. ``Q`` is symmetrised and clipped to the
+    PSD cone (eigenvalues at 0) only when its smallest eigenvalue is below
+    -1e-10.
     """
     n     = F.shape[0]
     n_obs = len(t_obs)
@@ -136,9 +272,18 @@ def precompute_transitions_jax(t_obs, F, G, Sigma,
     if U > 0:
         padded = np.zeros(_bucket(U))
         padded[:U] = unique_dts
-        Phis_j, Qs_j = _lyap_batch(jnp.asarray(F, dtype=jnp.float64),
-                                   jnp.asarray(P_stationary, dtype=jnp.float64),
-                                   jnp.asarray(padded))
+        P0_j = jnp.asarray(P_stationary, dtype=jnp.float64)
+        cs = companion_structure(F)
+        if cs is None:
+            Phis_j, Qs_j = _lyap_batch(jnp.asarray(F, dtype=jnp.float64),
+                                       P0_j, jnp.asarray(padded))
+        elif cs[0] == 1:
+            Phis_j, Qs_j = _lyap_batch_p1(jnp.asarray(cs[1][0]), P0_j,
+                                          jnp.asarray(padded))
+        else:
+            Phis_j, Qs_j = _lyap_batch_p2(jnp.asarray(cs[1][0]),
+                                          jnp.asarray(cs[1][1]), P0_j,
+                                          jnp.asarray(padded))
         Phis = np.array(Phis_j[:U])
         Qs   = np.array(Qs_j[:U])
 
@@ -158,7 +303,9 @@ def precompute_transitions_jax(t_obs, F, G, Sigma,
             if bad.size:
                 from mcarma.parametrization import project_pd
                 for i in bad:
-                    Qs[i] = project_pd(Qs[i])
+                    # Clip to the PSD cone at 0 (an absolute 1e-9 floor
+                    # biased fits with small variances; AUDIT.md Q1).
+                    Qs[i] = project_pd(Qs[i], min_eig=0.0)
         Phis[fallback] = 0.0
         Qs[fallback]   = P_stationary
         Phi_all[1:] = Phis

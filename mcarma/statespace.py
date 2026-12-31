@@ -268,3 +268,100 @@ def stationary_cov(F, G, V, eps=1e-12):
     P  = 0.5 * (P + P.T)
     P += eps * np.eye(F.shape[0])
     return P
+
+
+# ---------------------------------------------------------------------------
+# Orders p >= 3 (added in 0.4.1)
+# ---------------------------------------------------------------------------
+# In day units the k-th state of an order-p band (the k-th derivative of the
+# latent curve) has variance of order var * (1/tau)^(2k). From p = 3 on the
+# states differ by many orders of magnitude, and three things then distort the
+# likelihood: the absolute 1e-12 added to P0's diagonal (stationary_cov), the
+# absolute 1e-9 eigenvalue floor of project_pd, and the cancellation in
+# Q = P0 - Phi P0 Phi^T. The filter, smoother and simulator therefore work in
+# balanced coordinates Z' = D Z for p >= 3, and floor P0 only relative to its
+# largest eigenvalue. Orders p <= 2 keep the original code path unchanged.
+
+def balance_state_space(F, G, H, d):
+    """
+    Rescale the state of an order-p model so its components have comparable size.
+
+    For band b with AR polynomial constant ``c_b`` (the product of its AR
+    roots' moduli), the timescale ``s_b = |c_b|^(-1/p)`` sets
+    ``D = diag(s_b^k)`` for the band's k-th state (k = 0, ..., p-1). The model
+    is unchanged: ``F' = D F D^-1``, ``G' = D G``, ``H' = H D^-1``, so
+    ``H' Z' = H Z`` and the likelihood is the same. Orders p <= 2 are returned
+    as they are.
+
+    Parameters
+    ----------
+    F : ndarray of shape (d p, d p)
+        Drift matrix (lag-major state, as from ``build_state_space``).
+    G : ndarray of shape (d p, d)
+        Input matrix.
+    H : ndarray of shape (d, d p)
+        Observation matrix.
+    d : int
+        Number of bands.
+
+    Returns
+    -------
+    F, G, H : ndarray
+        The balanced matrices.
+    D : ndarray of shape (d p,)
+        The diagonal of D (all ones for p <= 2).
+    """
+    n = F.shape[0]
+    p = n // d
+    D = np.ones(n)
+    if p < 3:
+        return F, G, H, D
+    for b in range(d):
+        idx = b + d * np.arange(p)
+        with np.errstate(all="ignore"):
+            det = abs(np.linalg.det(F[np.ix_(idx, idx)]))
+        if np.isfinite(det) and det > 0.0:
+            D[idx] = (det ** (-1.0 / p)) ** np.arange(p)
+    return F * D[:, None] / D[None, :], G * D[:, None], H / D[None, :], D
+
+
+def floor_pd_relative(M, rel=1e-12):
+    """
+    Symmetrize M and raise its eigenvalues to at least ``rel`` times the largest.
+
+    Unlike ``project_pd`` the floor scales with M, so small but valid
+    variances are kept. M is returned unchanged (symmetrized) when it already
+    meets the floor.
+    """
+    M = 0.5 * (M + M.T)
+    if not np.isfinite(M).all():
+        return M
+    w = np.linalg.eigvalsh(M)
+    floor = rel * max(float(w.max()), 0.0)
+    if w.min() >= floor and floor > 0.0:
+        return M
+    return project_pd(M, min_eig=floor if floor > 0.0 else 1e-300)
+
+
+def stationary_init(F, G, V, p):
+    """
+    Stationary state covariance used to start the filter.
+
+    For p <= 2 this is the Lyapunov solution itself, with no jitter and no
+    floor; it is clipped to the PSD cone at 0 only if roundoff leaves a
+    negative eigenvalue. Until 2026-12-21 it was
+    ``project_pd(stationary_cov(F, G, V))``: 1e-12 on the diagonal and every
+    eigenvalue raised to 1e-9. At fits with a near-singular Sigma that floor
+    moved the log-likelihood by up to 32 nats against the exact Gaussian
+    density (AUDIT.md, Q1). The filter needs no PD P0 because R > 0. For
+    p >= 3 (F, G already balanced) the eigenvalue floor is relative
+    (``floor_pd_relative``).
+    """
+    if p < 3:
+        P = stationary_cov(F, G, V, eps=0.0)
+        if not np.isfinite(P).all():
+            return P
+        if np.linalg.eigvalsh(P).min() < 0.0:
+            P = project_pd(P, min_eig=0.0)
+        return P
+    return floor_pd_relative(stationary_cov(F, G, V, eps=0.0))

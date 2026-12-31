@@ -42,6 +42,7 @@ import numpy as np
 from scipy.optimize import minimize
 
 from .penalized import fit, neg_loglik, curvature_scales_at
+from .objective import is_failure_value
 
 # The public API: the names the docs site documents (tests/test_public_api.py).
 __all__ = ["finish_mle", "plain_grad_norm", "plain_ll"]
@@ -83,12 +84,53 @@ def plain_ll(theta, data, p, q, slopes=None):
     float
         The log-likelihood.
     """
+    return _objective_ll(theta, data, p, q, slopes, PLAIN_PK)
+
+
+def plain_score(theta, data, p, q, slopes=None):
+    """
+    The reported ``ll`` and ``aicc`` of a fit at ``theta``.
+
+    Any code that sets or changes a fit's theta takes its ll and AICc from
+    here, so the three numbers always belong to one point (REVISION-FLUX.md
+    item E: the SE pass once moved theta and kept the old ll).
+
+    Parameters
+    ----------
+    theta : ndarray
+        Parameter vector ``[AR | MA | Cholesky | mu]``; its length is k.
+    data : ObservationData
+        The light curve; ``data.n`` is the number of observations.
+    p : int
+        AR order.
+    q : int
+        MA order.
+    slopes : ndarray of shape (d,), optional
+        Per-band trend slopes, as in :func:`plain_ll`.
+
+    Returns
+    -------
+    ll : float
+        :func:`plain_ll` at ``theta``; NaN where the likelihood has no value.
+    aicc : float
+        ``-2 ll + 2 k + 2 k (k + 1) / (n - k - 1)``; NaN when ``ll`` is.
+    """
+    from .selection import compute_aicc
+    ll = plain_ll(theta, data, p, q, slopes=slopes)
+    if not np.isfinite(ll):
+        return float("nan"), float("nan")
+    return ll, float(compute_aicc(ll, len(theta), data.n))
+
+
+def _objective_ll(theta, data, p, q, slopes, pk):
+    """Minus neg_loglik under the objective settings ``pk``: the ordinary
+    log-likelihood for PLAIN_PK, the penalized one when ``pk`` keeps priors."""
     try:
         v = float(-neg_loglik(np.asarray(theta, float), data, p, q,
-                              slopes=slopes, **PLAIN_PK))
+                              slopes=slopes, **pk))
     except Exception:
         return float("nan")
-    return v if (np.isfinite(v) and v > -1e9) else float("nan")
+    return float("nan") if is_failure_value(-v) else v
 
 
 def plain_grad_norm(theta, data, p, q, use_jax=True, slopes=None):
@@ -119,36 +161,49 @@ def plain_grad_norm(theta, data, p, q, use_jax=True, slopes=None):
     float
         ``max |gradient|``, or NaN.
     """
+    return _objective_grad_norm(theta, data, p, q, use_jax, slopes, PLAIN_PK)
+
+
+def _objective_grad_norm(theta, data, p, q, use_jax, slopes, pk):
+    """Gradient sup-norm of the objective ``pk`` names (see _objective_ll)."""
     theta = np.asarray(theta, float)
     if use_jax:
         try:
             from .jax_loglik import supports, make_scipy_objective
             if supports(p, q):
-                fun = make_scipy_objective(data, p, q, slopes=slopes,
-                                           **PLAIN_PK)
-                _, g = fun(theta)
+                fun = make_scipy_objective(data, p, q, slopes=slopes, **pk)
+                v, g = fun(theta)
                 g = np.asarray(g, float)
-                if np.isfinite(g).all():
+                # make_scipy_objective returns (1e10, zeros) where JAX is not
+                # finite. Those zeros are not a gradient: a zero there once
+                # certified boundary points as stationary. Fall through to
+                # finite differences on the numpy objective instead.
+                if not is_failure_value(v) and np.isfinite(g).all():
                     return float(np.max(np.abs(g)))
         except Exception:
             pass
     try:
-        f0 = float(neg_loglik(theta, data, p, q, slopes=slopes, **PLAIN_PK))
-        if not np.isfinite(f0):
+        f0 = float(neg_loglik(theta, data, p, q, slopes=slopes, **pk))
+        if is_failure_value(f0):
             return float("nan")
         step = 1e-5 * np.maximum(1.0, np.abs(theta))
         g = np.empty_like(theta)
         for i in range(theta.size):
             tp = theta.copy()
             tp[i] += step[i]
-            g[i] = (float(neg_loglik(tp, data, p, q, slopes=slopes,
-                                     **PLAIN_PK)) - f0) / step[i]
+            fi = float(neg_loglik(tp, data, p, q, slopes=slopes, **pk))
+            # A failed neighbour has no likelihood, so no difference can be
+            # formed. Where every neighbour failed the old code divided
+            # (1e10 - 1e10) and reported a zero gradient.
+            if is_failure_value(fi):
+                return float("nan")
+            g[i] = (fi - f0) / step[i]
         return float(np.max(np.abs(g)))
     except Exception:
         return float("nan")
 
 
-def _nelder_mead(theta0, data, p, q, maxiter, slopes=None):
+def _nelder_mead(theta0, data, p, q, maxiter, slopes=None, pk=PLAIN_PK):
     """Derivative-free descent on the scoring function itself.
 
     Last resort, and the only attempt that cannot be defeated by a line search
@@ -159,7 +214,7 @@ def _nelder_mead(theta0, data, p, q, maxiter, slopes=None):
     def obj(th):
         try:
             v = float(neg_loglik(np.asarray(th, float), data, p, q,
-                                 slopes=slopes, **PLAIN_PK))
+                                 slopes=slopes, **pk))
         except Exception:
             return 1e10
         return v if np.isfinite(v) else 1e10
@@ -172,7 +227,7 @@ def _nelder_mead(theta0, data, p, q, maxiter, slopes=None):
 
 def _run_rung(name, data, p, q, theta_start, seed, maxiter, use_jax_grad,
               ma_above_ar, nm_maxiter, slopes, base, precondition,
-              n_restarts_multi, tol):
+              n_restarts_multi, tol, pk=PLAIN_PK):
     """Run one ladder rung from ``theta_start``; return (theta, ok, res, error).
 
     Every rung starts from the same point with the same seed and reads nothing
@@ -183,7 +238,7 @@ def _run_rung(name, data, p, q, theta_start, seed, maxiter, use_jax_grad,
     if name == "nelder_mead":
         try:
             th, ok = _nelder_mead(theta_start, data, p, q, nm_maxiter,
-                                  slopes=slopes)
+                                  slopes=slopes, pk=pk)
             # The simplex escapes, then a local BFGS from where it landed
             # certifies the point. Two reasons the rung does not stop at the
             # simplex: Nelder-Mead terminates on a small SIMPLEX, which says
@@ -195,11 +250,11 @@ def _run_rung(name, data, p, q, theta_start, seed, maxiter, use_jax_grad,
             pol = fit(data, p, q, n_restarts=1, warm_theta=th,
                       maxiter=maxiter, seed=seed, ma_above_ar=ma_above_ar,
                       use_jax_grad=False, local_only=True,
-                      **dict(base, **PLAIN_PK))
+                      **dict(base, **pk))
             th_pol = None if pol is None else pol.get("theta")
             keep = (th_pol is not None and
-                    plain_ll(th_pol, data, p, q, slopes=slopes)
-                    >= plain_ll(th, data, p, q, slopes=slopes) - tol)
+                    _objective_ll(th_pol, data, p, q, slopes, pk)
+                    >= _objective_ll(th, data, p, q, slopes, pk) - tol)
             if keep:
                 th, ok, res = th_pol, bool(pol.get("success", ok)), pol
         except Exception as exc:
@@ -209,7 +264,7 @@ def _run_rung(name, data, p, q, theta_start, seed, maxiter, use_jax_grad,
         kw = dict(base)
         kw["use_jax_grad"] = bool(use_jax_grad) and name.startswith("jax")
         kw["local_only"] = local
-        kw.update(PLAIN_PK)
+        kw.update(pk)
         if not local:
             # The multi-seed rung is the one that can hand back another
             # basin's optimum. With local_only=False, fit() appends the
@@ -223,7 +278,7 @@ def _run_rung(name, data, p, q, theta_start, seed, maxiter, use_jax_grad,
             # cannot change their outcome and they are left exactly as
             # production ran them.
             kw["restart_score"] = \
-                lambda th: plain_ll(th, data, p, q, slopes=slopes)
+                lambda th: _objective_ll(th, data, p, q, slopes, pk)
         try:
             res = fit(data, p, q,
                       n_restarts=(1 if local else n_restarts_multi),
@@ -293,7 +348,7 @@ class _ParallelRungs:
 
 
 def _ladder(names, outcomes, data, p, q, rung_args, ll0, tol, gtol_rel,
-            use_jax_grad, slopes, best, trail):
+            use_jax_grad, slopes, best, trail, pk=PLAIN_PK):
     """The rung loop of finish_mle: run (or, in parallel mode, collect) each
     rung in ladder order, score it, and stop at the first accepted one."""
     for i, name in enumerate(names):
@@ -303,15 +358,22 @@ def _ladder(names, outcomes, data, p, q, rung_args, ll0, tol, gtol_rel,
         # the serial ladder would have produced.
         th, ok, res, err = (outcomes[i] if outcomes is not None
                             else _run_rung(name, data, *rung_args))
+        if outcomes is not None and err is not None \
+                and err.startswith("worker: "):
+            # The worker process died (a broken pool fails every future after
+            # it), which says nothing about the rung. Run it here instead.
+            th, ok, res, err = _run_rung(name, data, *rung_args)
         if err is not None:
             trail.append({"attempt": name, "ll": float("nan"), "error": err})
             continue
 
         # Scored by the same call every time; the optimizer's own number never
-        # enters the comparison.
-        ll = plain_ll(th, data, p, q, slopes=slopes)
-        gnorm = (plain_grad_norm(th, data, p, q, use_jax=use_jax_grad,
-                                 slopes=slopes)
+        # enters the comparison. `ll` here is the objective the ladder
+        # maximizes: the ordinary likelihood unless keep_prior was given, and
+        # then the penalized one (finish_mle reports the ordinary likelihood
+        # beside it).
+        ll = _objective_ll(th, data, p, q, slopes, pk)
+        gnorm = (_objective_grad_norm(th, data, p, q, use_jax_grad, slopes, pk)
                  if np.isfinite(ll) else float("nan"))
         rose = np.isfinite(ll) and (not np.isfinite(ll0) or ll >= ll0 - tol)
         stationary = np.isfinite(gnorm) and \
@@ -341,7 +403,8 @@ def _ladder(names, outcomes, data, p, q, rung_args, ll0, tol, gtol_rel,
 def finish_mle(data, p, q, theta_start, ll_start=None, seed=0, maxiter=1000,
                use_jax_grad=True, ma_above_ar=False, fit_kwargs=None,
                tol=1e-8, gtol_rel=1e-4, nm_maxiter=4000, attempts=None,
-               precondition=None, slopes=None, parallel=False):
+               precondition=None, slopes=None, parallel=False,
+               keep_prior=None):
     """
     Maximize the ordinary likelihood from ``theta_start`` (stage 2).
 
@@ -401,6 +464,14 @@ def finish_mle(data, p, q, theta_start, ll_start=None, seed=0, maxiter=1000,
     parallel : bool, default False
         Start every rung at once in its own process and read them back in
         ladder order. Rungs still running when one is accepted are stopped.
+    keep_prior : dict, optional
+        Penalty keyword arguments of ``neg_loglik`` (for example the AR/MA band
+        prior and the Sigma soft box) that stage 2 keeps. None, the default,
+        maximizes the ordinary likelihood. Given, the ladder maximizes and
+        certifies the penalized likelihood instead, while ``ll`` and
+        ``ll_start`` are still the ordinary likelihood at those points; the
+        penalized values are returned as ``obj`` and ``obj_start``. Diagnostic
+        option, not the paper's estimator (DECISIONS.md).
 
     Returns
     -------
@@ -426,8 +497,13 @@ def finish_mle(data, p, q, theta_start, ll_start=None, seed=0, maxiter=1000,
     if slopes is None:
         slopes = _fk_slopes
 
-    ll0 = plain_ll(theta_start, data, p, q, slopes=slopes) if ll_start is None \
-        else float(ll_start)
+    pk = dict(PLAIN_PK, **keep_prior) if keep_prior else PLAIN_PK
+    ll0_plain = plain_ll(theta_start, data, p, q, slopes=slopes) \
+        if ll_start is None else float(ll_start)
+    # The ladder's baseline is on the objective it maximizes. ll_start is the
+    # ordinary likelihood, so with priors kept the start is rescored.
+    ll0 = ll0_plain if pk is PLAIN_PK else \
+        _objective_ll(theta_start, data, p, q, slopes, pk)
 
     # The ordinary likelihood's gradient at the PMLE, recorded next to the one
     # at the finish. This is the direct measurement behind retrying rather than
@@ -435,8 +511,8 @@ def finish_mle(data, p, q, theta_start, ll_start=None, seed=0, maxiter=1000,
     # function, so there is no reason for this number to be small, and where it
     # is large the PMLE is demonstrably not a stationary point of the likelihood
     # the estimate would be reported on.
-    gnorm0 = plain_grad_norm(theta_start, data, p, q, use_jax=use_jax_grad,
-                             slopes=slopes)
+    gnorm0 = _objective_grad_norm(theta_start, data, p, q, use_jax_grad,
+                                  slopes, pk)
 
     # Build the curvature scales ONCE, here, rather than letting each rung
     # rebuild them. Every rung starts from theta_start and every rung runs the
@@ -446,7 +522,7 @@ def finish_mle(data, p, q, theta_start, ll_start=None, seed=0, maxiter=1000,
     if isinstance(precondition, str) and precondition == "curvature":
         try:
             precondition = curvature_scales_at(data, p, q, theta_start,
-                                               slopes=slopes, **PLAIN_PK)
+                                               slopes=slopes, **pk)
         except Exception as exc:
             _log.warning(f"[stage2] preconditioner unavailable ({exc}); "
                   f"rungs run in raw coordinates")
@@ -473,19 +549,25 @@ def finish_mle(data, p, q, theta_start, ll_start=None, seed=0, maxiter=1000,
     # ladder, so production is unaffected.
     names = tuple(LADDER if attempts is None else attempts)
     rung_args = (p, q, theta_start, seed, maxiter, use_jax_grad, ma_above_ar,
-                 nm_maxiter, slopes, base, precondition, n_restarts_multi, tol)
+                 nm_maxiter, slopes, base, precondition, n_restarts_multi, tol,
+                 pk)
     outcomes = (_ParallelRungs(names, data, rung_args)
                 if parallel and len(names) > 1 else None)
     try:
         best, trail = _ladder(names, outcomes, data, p, q, rung_args, ll0,
-                              tol, gtol_rel, use_jax_grad, slopes, best, trail)
+                              tol, gtol_rel, use_jax_grad, slopes, best, trail,
+                              pk=pk)
     finally:
         if outcomes is not None:
             outcomes.close()
 
-    return {"theta": best["theta"], "ll": best["ll"],
+    ll_out = best["ll"] if pk is PLAIN_PK else \
+        plain_ll(best["theta"], data, p, q, slopes=slopes)
+    return {"theta": best["theta"], "ll": ll_out,
             "attempt": best["attempt"], "converged": bool(best["ok"]),
-            "ll_start": ll0, "grad_norm": best["grad_norm"],
+            "ll_start": ll0_plain, "grad_norm": best["grad_norm"],
+            "obj": best["ll"], "obj_start": ll0,
+            "objective": "plain" if pk is PLAIN_PK else dict(pk),
             "grad_norm_start": gnorm0, "trail": trail,
             # The winning fit()'s own result dict, when a fit() rung won, so a
             # caller can read mu and the state-space matrices off the SAME run

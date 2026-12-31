@@ -24,9 +24,11 @@ Usage
 """
 
 import numpy as np
+from scipy.linalg import expm
 from dataclasses import dataclass
 from .parametrization import unpack_params_jones, build_state_space
-from .statespace import stationary_cov, transition_and_noise
+from .statespace import (stationary_cov, transition_and_noise,
+                         balance_state_space, stationary_init, floor_pd_relative)
 from .observation import ObservationData
 
 # The public API: the names the docs site documents (tests/test_public_api.py).
@@ -115,7 +117,14 @@ def simulate(theta, data, p, q, initial_state="stationary", seed=None):
     # --- Initialise state ---
     # initial_state: "stationary" (default) draws x ~ N(0, P0);
     #                "zero" sets x = 0 (so initial observation equals mu plus obs noise)
-    P0 = stationary_cov(F, G, Sigma)
+    # p >= 3: simulate in balanced coordinates Z' = D Z (as kalman.loglik);
+    # the observations H Z = H' Z' are the same process. p <= 2 is unchanged.
+    balanced = p >= 3
+    if balanced:
+        F, G, H, D_bal = balance_state_space(F, G, H, d)
+        P0 = stationary_init(F, G, Sigma, p)
+    else:
+        P0 = stationary_cov(F, G, Sigma)
     if initial_state == "stationary":
         x = rng.multivariate_normal(np.zeros(state_dim), P0)
     elif initial_state == "zero":
@@ -126,6 +135,8 @@ def simulate(theta, data, p, q, initial_state="stationary", seed=None):
             x = np.asarray(initial_state, dtype=float).reshape(state_dim)
         except Exception:
             raise ValueError("initial_state must be 'stationary', 'zero', or a state vector of length state_dim")
+        if balanced:
+            x = D_bal * x
 
     # --- Simulate state trajectory ---
     t_obs = data.t_obs
@@ -134,7 +145,11 @@ def simulate(theta, data, p, q, initial_state="stationary", seed=None):
     for k in range(n):
         if k > 0:
             dt       = t_obs[k] - t_obs[k - 1]
-            Phi, Qd  = transition_and_noise(F, G, Sigma, dt)
+            if balanced:
+                Phi = expm(F * dt)
+                Qd  = floor_pd_relative(P0 - Phi @ P0 @ Phi.T)
+            else:
+                Phi, Qd  = transition_and_noise(F, G, Sigma, dt)
             noise    = rng.multivariate_normal(np.zeros(state_dim), Qd)
             x        = Phi @ x + noise
 

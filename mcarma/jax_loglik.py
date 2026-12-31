@@ -18,7 +18,8 @@ What is mirrored (and what is not)
 ----------------------------------
 The forward map ``theta -> -loglik + penalties`` is reproduced exactly:
   unpack_params_jones -> build_state_space -> stationary_cov (Lyapunov) ->
-  Phi=expm(F dt), Q=P0-Phi P0 Phi^T -> scalar Kalman innovations filter.
+  Phi=exp(F dt) (closed form per band for p <= 2, expm for p >= 3),
+  Q=P0-Phi P0 Phi^T -> scalar Kalman innovations filter.
 Supported priors (the production constraint set): the log-Cholesky Sigma prior
 (symmetric / one-sided floor / two-sided box), the AR & MA observable-band
 log-frequency walls, and the AR damping floor. The partial-pooling and
@@ -32,16 +33,20 @@ R, the unique time-gap structure, the prior band edges) is precomputed ONCE in
 numpy by ``build_objective`` and closed over as static constants. Only ``theta``
 flows through JAX. The continuous-time eigen-decomposition is deliberately
 avoided (``jnp.linalg.eig`` has no general autodiff rule); the large-dt regime
-is handled implicitly because ``expm(F dt) -> 0`` for stable F, giving
+is handled implicitly because ``exp(F dt) -> 0`` for stable F, giving
 ``Q -> P0`` with no eigenvalue gate needed. Restricted to p in {1,2}, q in
-{0,1} (the orders the study uses), so the Jones factor -> coefficient map is
-written out directly rather than via convolution.
+{0,1} (the orders the study uses) the Jones factor -> coefficient map is
+written out directly. Other orders (0.4.1) multiply the factors out and run
+the filter in the rescaled state of ``statespace.balance_state_space`` when
+p >= 3, as the numpy path does.
 """
 
 import numpy as np
 import jax
 import jax.numpy as jnp
 from jax.scipy.linalg import expm as jax_expm
+from .jax_transitions import phi_companion
+from .objective import FAILURE_VALUE, NUMERICAL_ERRORS
 
 # The public API: the names the docs site documents (tests/test_public_api.py).
 __all__ = ["build_objective", "make_scipy_hessian_hvp", "make_scipy_objective"]
@@ -55,8 +60,9 @@ def supports(p, q, ar_pool_lambda=None, ma_pool_lambda=None,
              pole_zero_lambda=None):
     """Whether the JAX objective can represent this (p, q) + prior config.
 
-    Restricted to p in {1,2}, q in {0,1}; the pooling and pole-zero priors are
-    not implemented (caller must use the finite-difference path for those).
+    Any order with p >= 1 and 0 <= q < p (since 0.4.1; before that only
+    p in {1,2}, q in {0,1}). The pooling and pole-zero priors are not
+    implemented (caller must use the finite-difference path for those).
 
     Parameters
     ----------
@@ -66,7 +72,7 @@ def supports(p, q, ar_pool_lambda=None, ma_pool_lambda=None,
         Weights of the pooling and pole-zero priors; any nonzero value makes the
         configuration unsupported.
     """
-    if p not in (1, 2) or q not in (0, 1):
+    if p < 1 or q < 0 or q >= p:
         return False
     if ar_pool_lambda or ma_pool_lambda or pole_zero_lambda:
         return False
@@ -98,15 +104,16 @@ def _precompute_static(data, p, q, slopes):
     # Unique time gaps. Each epoch k>=1 maps to either the identity slot (dt==0,
     # same timestamp across bands) or a unique-dt slot; epoch 0 uses identity.
     dts = np.array([t_obs[k] - t_obs[k - 1] for k in range(1, n_obs)])
+    if (dts < 0.0).any():
+        raise ValueError("observation times must be sorted")
     nonzero = dts > 0.0
-    unique_dts = np.unique(np.round(dts[nonzero], 4)) if nonzero.any() \
-        else np.array([], dtype=float)
-    dt_to_slot = {round(float(u), 4): j for j, u in enumerate(unique_dts)}
+    # Slots come from np.unique's inverse, as in jax_transitions. The old lookup
+    # keyed a dict on Python round(dt, 4) while the slots came from np.round, and
+    # the two disagree at some ties (KeyError(4.9313) on LSST curves, 2026-12-30).
+    unique_dts, inv = np.unique(np.round(dts[nonzero], 4), return_inverse=True)
 
     sidx = np.zeros(n_obs, dtype=int)  # slot 0 == identity/dt0; 1+j == unique j
-    for k in range(1, n_obs):
-        dt = float(t_obs[k] - t_obs[k - 1])
-        sidx[k] = 0 if dt == 0.0 else (1 + dt_to_slot[round(dt, 4)])
+    sidx[1:][nonzero] = 1 + inv
 
     # Cholesky tril index bookkeeping (lower-triangular, row-major like numpy).
     rows, cols = np.tril_indices(d)
@@ -151,6 +158,38 @@ def _quad_root_mag_re(a1, a2):
     mags = jnp.stack([jnp.abs(r1), jnp.abs(r2)])
     res = jnp.stack([jnp.abs(jnp.real(r1)), jnp.abs(jnp.real(r2))])
     return mags, res
+
+
+def _quad_ma_root_mag_re(b1, b2):
+    """|root| and |Re root| for both roots of the MA factor b1 s^2 + b2 s + 1.
+
+    The convention of ``parametrization._ma_roots_from_factor``.
+    """
+    disc = (b2 * b2 - 4.0 * b1).astype(jnp.complex128)
+    sq = jnp.sqrt(disc)
+    r1 = (-b2 + sq) / (2.0 * b1)
+    r2 = (-b2 - sq) / (2.0 * b1)
+    mags = jnp.stack([jnp.abs(r1), jnp.abs(r2)])
+    res = jnp.stack([jnp.abs(jnp.real(r1)), jnp.abs(jnp.real(r2))])
+    return mags, res
+
+
+def _factor_blocks(n):
+    """Column slices of one band's n log-coefficients: a linear factor first
+    when n is odd, then quadratics (``parametrization.unpack_params_jones``)."""
+    out = [slice(0, 1)] if n % 2 else []
+    start = n % 2
+    out += [slice(start + 2 * k, start + 2 * k + 2) for k in range(n // 2)]
+    return out
+
+
+def _polymul_rows(a, b):
+    """Row-wise product of polynomials (highest power first): a (d, m), b (d, k)."""
+    m, k = a.shape[1], b.shape[1]
+    out = jnp.zeros((a.shape[0], m + k - 1))
+    for j in range(k):
+        out = out.at[:, j:j + m].add(a * b[:, j:j + 1])
+    return out
 
 
 def _wall_log(mags, log_min, log_max):
@@ -251,7 +290,14 @@ def build_objective(data, p, q, slopes=None,
     ``make_scipy_objective`` for a numpy callable that scipy can minimize.
     """
     if not supports(p, q):
-        raise NotImplementedError(f"jax_loglik supports p in (1,2), q in (0,1); got ({p},{q})")
+        raise NotImplementedError(f"jax_loglik needs p >= 1 and 0 <= q < p; got ({p},{q})")
+    # p <= 2, q <= 1 keep the original code except Phi (closed form, not expm)
+    # and P0 (no jitter or floor), changed 2026-12-21 (AUDIT.md); other orders
+    # take the general branches (0.4.1).
+    general = p >= 3 or q >= 2
+    balance = p >= 3
+    if numpy_mirror and general:
+        raise NotImplementedError("numpy_mirror covers p <= 2, q <= 1 only")
 
     s = _precompute_static(data, p, q, slopes)
     d, n_obs = s["d"], s["n_obs"]
@@ -316,9 +362,31 @@ def build_objective(data, p, q, slopes=None,
         mu = theta[n_ar + n_ma + n_chol:]
         return ar_log, ma_log, chol, mu
 
+    def _general_cols(ar_log, ma_log):
+        # Multiply each band's factors out: monic AR polynomial
+        # [1, c_1, ..., c_p] and MA polynomial [m_q, ..., m_1, 1], as
+        # expand_jones_to_coeffs and ma_polynomial do.
+        A = jnp.exp(jnp.reshape(ar_log, (d, p)))
+        poly = jnp.ones((d, 1))
+        for sl in _factor_blocks(p):
+            poly = _polymul_rows(poly, jnp.concatenate(
+                [jnp.ones((d, 1)), A[:, sl]], axis=1))
+        ar_cols = [poly[:, p - lag] for lag in range(p)]   # lag 0 = c_p
+        ma_cols = []
+        if q > 0:
+            M = jnp.exp(jnp.reshape(ma_log, (d, q)))
+            mpoly = jnp.ones((d, 1))
+            for sl in _factor_blocks(q):
+                mpoly = _polymul_rows(mpoly, jnp.concatenate(
+                    [M[:, sl], jnp.ones((d, 1))], axis=1))
+            ma_cols = [mpoly[:, q - 1 - lag] for lag in range(q)]   # m_1..m_q
+        return ar_cols, ma_cols
+
     def _state_space(ar_log, ma_log, chol):
         # AR coefficient columns (d, p): build_state_space uses coeffs[1:][::-1].
-        if p == 2:
+        if general:
+            ar_cols, ma_cols = _general_cols(ar_log, ma_log)
+        elif p == 2:
             a1 = jnp.exp(ar_log[0::2])           # (d,)
             a2 = jnp.exp(ar_log[1::2])           # (d,)
             ar_cols = [a2, a1]                   # lag 0, lag 1
@@ -326,9 +394,10 @@ def build_objective(data, p, q, slopes=None,
             a0 = jnp.exp(ar_log)
             ar_cols = [a0]
         # MA coefficient columns (d, q).
-        ma_cols = []
-        if q == 1:
-            ma_cols = [jnp.exp(ma_log)]          # b0
+        if not general:
+            ma_cols = []
+            if q == 1:
+                ma_cols = [jnp.exp(ma_log)]          # b0
 
         # F (dp, dp): super-diagonal identity blocks + bottom -diag(ar) blocks.
         F = jnp.zeros((dp, dp))
@@ -341,6 +410,14 @@ def build_objective(data, p, q, slopes=None,
         H = jnp.zeros((d, dp)).at[:, 0:d].set(eye_d)
         for lag in range(q):
             H = H.at[:, (lag + 1) * d:(lag + 2) * d].set(jnp.diag(ma_cols[lag]))
+        if balance:
+            # statespace.balance_state_space: Z' = D Z with D = s_b^k for band b,
+            # lag k, s_b = |det F_b|^(-1/p) = c_p^(-1/p) for a companion block.
+            s_b = ar_cols[0] ** (-1.0 / p)
+            Dg = jnp.concatenate([s_b ** k for k in range(p)])
+            F = F * Dg[:, None] / Dg[None, :]
+            G = G * Dg[:, None]
+            H = H / Dg[None, :]
 
         # V = L L^T from log-Cholesky block (diag stores log(L_ii^2)).
         entry = jnp.where(rows == cols, jnp.exp(0.5 * chol), chol)
@@ -362,14 +439,24 @@ def build_objective(data, p, q, slopes=None,
         # lesson from the failed torch port, where an un-ridged solve NaN'd the
         # gradient and a 1e-6 ridge over-regularized and biased the landscape.
         A = jnp.kron(eye_n2_kron_left, F) + jnp.kron(F, eye_dp)
-        if not numpy_mirror:
+        if not numpy_mirror and not balance:
             A = A + 1e-10 * jnp.eye(dp * dp)
         rhs = -jnp.reshape(Qc, (dp * dp,), order="F")
         vecP = jnp.linalg.solve(A, rhs)
         P0 = jnp.reshape(vecP, (dp, dp), order="F")
-        P0 = 0.5 * (P0 + P0.T) + 1e-12 * eye_dp
+        if balance:
+            # statespace.stationary_init for p >= 3: no absolute jitter. (Its
+            # relative eigenvalue floor is left out: it acts only on a P0 that is
+            # singular to 1e-12, and eigh has no usable derivative there.)
+            return 0.5 * (P0 + P0.T)
+        # No jitter and no floor (statespace.stationary_init for p <= 2 since
+        # 2026-12-21; the old 1e-12 jitter and 1e-9 floor biased fits with a
+        # near-singular Sigma, AUDIT.md Q1).
+        P0 = 0.5 * (P0 + P0.T)
         if numpy_mirror:
-            P0 = _project_pd(P0)       # kalman.loglik: project_pd(stationary_cov)
+            # stationary_init clips to PSD at 0 only if an eigenvalue is < 0.
+            neg = jnp.linalg.eigvalsh(P0).min() < 0.0
+            P0 = jnp.where(neg, _project_pd(P0, 0.0), P0)
         return P0
 
     def _project_pd(M, min_eig=1e-9):
@@ -378,11 +465,23 @@ def build_objective(data, p, q, slopes=None,
         w, U = jnp.linalg.eigh(M)
         return (U * jnp.maximum(w, min_eig)) @ U.T
 
+    def _phi_u(F):
+        # exp(F dt) at the unique gaps. p <= 2: the per-band closed form
+        # (jax_transitions.phi_companion), read off F's companion blocks;
+        # expm overflowed at fast AR roots over seasonal gaps (AUDIT.md).
+        if p == 1:
+            return phi_companion(1, (-jnp.diagonal(F),), unique_dts)
+        if p == 2 and not balance:
+            a1 = -jnp.diagonal(F[d:, d:])
+            a2 = -jnp.diagonal(F[d:, :d])
+            return phi_companion(2, (a1, a2), unique_dts)
+        return jax.vmap(lambda dt: jax_expm(F * dt))(unique_dts)
+
     def _transitions_mirror(F, P0, lam_max):
         # jax_transitions.precompute_transitions_jax, branch for branch.
         if unique_dts is None:
             return eye_dp[None][sidx], jnp.zeros((1, dp, dp))[sidx]
-        Phi_u = jax.vmap(lambda dt: jax_expm(F * dt))(unique_dts)
+        Phi_u = _phi_u(F)
         PhiP = jnp.einsum("uij,jk->uik", Phi_u, P0)
         Q_u = P0[None] - jnp.einsum("uik,ulk->uil", PhiP, Phi_u)
         Q_u = 0.5 * (Q_u + jnp.transpose(Q_u, (0, 2, 1)))
@@ -393,7 +492,7 @@ def build_objective(data, p, q, slopes=None,
         Q_safe = jnp.where(finite[:, None, None], Q_u, 0.0)
         w = jnp.linalg.eigvalsh(Q_safe)
         need = w.min(axis=1) < -1e-10
-        Q_proj = jax.vmap(_project_pd)(Q_safe)
+        Q_proj = jax.vmap(lambda M: _project_pd(M, 0.0))(Q_safe)
         Q_u = jnp.where(need[:, None, None], Q_proj, Q_u)
         Phi_u = jnp.where(fallback[:, None, None], 0.0, Phi_u)
         Q_u = jnp.where(fallback[:, None, None], P0[None], Q_u)
@@ -444,7 +543,7 @@ def build_objective(data, p, q, slopes=None,
             Phi_all = eye_dp[None]
             Q_all = jnp.zeros((1, dp, dp))
         else:
-            Phi_u = jax.vmap(lambda dt: jax_expm(F * dt))(unique_dts)  # (U,n,n)
+            Phi_u = _phi_u(F)                                         # (U,n,n)
             PhiP = jnp.einsum("uij,jk->uik", Phi_u, P0)
             Q_u = P0[None] - jnp.einsum("uik,ulk->uil", PhiP, Phi_u)
             Q_u = 0.5 * (Q_u + jnp.transpose(Q_u, (0, 2, 1)))
@@ -554,8 +653,32 @@ def build_objective(data, p, q, slopes=None,
     else:
         raise ValueError(f"kalman_impl must be 'sequential' or 'assoc', got {kalman_impl!r}")
 
+    def _general_roots(ar_log, ma_log):
+        # Per band: (AR |root|, AR |Re root|, MA |root|) over all factors.
+        A = jnp.reshape(jnp.exp(ar_log), (d, p))
+        M = jnp.reshape(jnp.exp(ma_log), (d, q)) if q > 0 else None
+        out = []
+        for b in range(d):
+            am, ar_ = [], []
+            for sl in _factor_blocks(p):
+                f = A[b, sl]
+                if f.shape[0] == 1:
+                    am.append(f); ar_.append(f)
+                else:
+                    m_, r_ = _quad_root_mag_re(f[0], f[1])
+                    am.append(m_); ar_.append(r_)
+            mm = []
+            for sl in _factor_blocks(q):
+                f = M[b, sl]
+                mm.append(1.0 / f if f.shape[0] == 1
+                          else _quad_ma_root_mag_re(f[0], f[1])[0])
+            out.append((jnp.concatenate(am), jnp.concatenate(ar_),
+                        jnp.concatenate(mm) if mm else None))
+        return out
+
     def _priors(ar_log, ma_log, chol):
         pen = 0.0
+        groots = _general_roots(ar_log, ma_log) if general else None
         # ---- legacy hinge (numpy_mirror with no band lambdas) ----
         if hinge_on:
             viol = 0.0
@@ -578,7 +701,12 @@ def build_objective(data, p, q, slopes=None,
             ar_re_all = []
             ma_mags_all = []
             for b in range(d):
-                if p == 2:
+                if general:
+                    am, ar_, mm = groots[b]
+                    ar_mags_all.append(am); ar_re_all.append(ar_)
+                    if mm is not None:
+                        ma_mags_all.append(mm)
+                elif p == 2:
                     a1 = jnp.exp(ar_log[2 * b]); a2 = jnp.exp(ar_log[2 * b + 1])
                     mags, res = _quad_root_mag_re(a1, a2)
                     ar_mags_all.append(mags); ar_re_all.append(res)
@@ -586,7 +714,7 @@ def build_objective(data, p, q, slopes=None,
                     a0 = jnp.exp(ar_log[b])
                     ar_mags_all.append(jnp.reshape(a0, (1,)))
                     ar_re_all.append(jnp.reshape(a0, (1,)))
-                if q == 1:
+                if q == 1 and not general:
                     b0 = jnp.exp(ma_log[b])
                     ma_mags_all.append(jnp.reshape(1.0 / b0, (1,)))
             if use_band:
@@ -689,14 +817,21 @@ def build_objective(data, p, q, slopes=None,
     return value_fn_j, vg_j, hess_j
 
 
-def make_scipy_objective(data, p, q, slopes=None, sanitize_value=1e10, **prior):
+def make_scipy_objective(data, p, q, slopes=None, sanitize_value=FAILURE_VALUE,
+                         **prior):
     """
     Numpy ``f(theta) -> (value, gradient)`` for ``scipy.optimize.minimize``.
 
     Use with ``jac=True``. Where the value or gradient is not finite (theta in an
-    unstable or degenerate region) it returns ``(sanitize_value, zeros)``, so the
-    optimizer rejects the step. Extra positional arguments are ignored, so scipy
-    can pass its ``args`` tuple.
+    unstable or degenerate region) it returns ``(sanitize_value, zeros)``, so a
+    line search backs away from the step. Extra positional arguments are
+    ignored, so scipy can pass its ``args`` tuple.
+
+    The zeros are not a gradient. An optimizer started at such a point stops
+    there at once and reports success, and a gradient-norm test reads it as
+    stationary. Every consumer must test the value with
+    ``objective.is_failure_value`` before it uses either number; ``fit`` and the
+    stage-2 certificate do (tests/test_failure_contracts.py).
 
     Parameters
     ----------
@@ -767,9 +902,9 @@ def make_scipy_value(data, p, q, slopes=None, **prior):
     def f(theta, *ignored):
         try:
             v = float(value(jnp.asarray(theta, dtype=jnp.float64)))
-        except Exception:
-            return 1e10
-        return v if np.isfinite(v) else 1e10
+        except NUMERICAL_ERRORS:
+            return FAILURE_VALUE
+        return v if np.isfinite(v) else FAILURE_VALUE
 
     return f
 

@@ -193,7 +193,8 @@ import logging
 import warnings
 import numpy as np
 import time
-from .statespace import transition_and_noise, stationary_cov
+from .statespace import (transition_and_noise, stationary_cov,
+                         balance_state_space, stationary_init)
 from .parametrization import project_pd
 
 # The public API: the names the docs site documents (tests/test_public_api.py).
@@ -274,7 +275,13 @@ def loglik(t_obs, y_obs, F, G, H, V, C_list, R_list, mu,
         # may not need this since neg_loglik() does an early check on F's eigenvalues,
         # but precompute here for safety and to avoid redundant computations in the Kalman loop.
         lambda_max_real = float(np.max(np.real(np.linalg.eigvals(F))))
-    P_stationary    = project_pd(stationary_cov(F, G, V))
+    # p >= 3: filter in balanced coordinates (statespace.balance_state_space);
+    # p <= 2 is unchanged. The likelihood does not depend on the coordinates.
+    d_bands = V.shape[0]
+    p_order = state_dim // d_bands
+    if p_order >= 3:
+        F, G, H, _ = balance_state_space(F, G, H, d_bands)
+    P_stationary    = stationary_init(F, G, V, p_order)
 
     # # Batch all transition matrices before the Kalman loop so expm is
     # # not called inside the sequential hot path.

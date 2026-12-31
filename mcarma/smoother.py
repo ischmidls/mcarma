@@ -103,7 +103,7 @@ Notes
 """
 
 import numpy as np
-from .statespace import stationary_cov
+from .statespace import stationary_cov, balance_state_space, stationary_init
 from .parametrization import project_pd
 from .jax_transitions import precompute_transitions_jax
 
@@ -167,7 +167,12 @@ def smooth(t_obs, y_obs, F, G, H, V, C_list, R_list, mu,
     # ------------------------------------------------------------------
     if lambda_max_real is None:
         lambda_max_real = float(np.max(np.real(np.linalg.eigvals(F))))
-    P_stationary = project_pd(stationary_cov(F, G, V))
+    # p >= 3: balanced coordinates, as in kalman.loglik. Every output is in
+    # observation space (H Z), so it does not depend on the coordinates.
+    p_order = state_dim // d
+    if p_order >= 3:
+        F, G, H, _ = balance_state_space(F, G, H, d)
+    P_stationary = stationary_init(F, G, V, p_order)
 
     # Note: the state prior has zero mean. The observation mean `mu` is
     # applied separately through the observation equation, so the smoothed

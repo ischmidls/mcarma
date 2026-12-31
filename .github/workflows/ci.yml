@@ -104,6 +104,15 @@ jobs:
           # /tmp/pkgcheck there is no mcarma/ to shadow it.
           mkdir -p /tmp/pkgcheck
           cp -r tests /tmp/pkgcheck/tests
+          rm /tmp/pkgcheck/tests/test_repolish.py
+          rm /tmp/pkgcheck/tests/test_edge_se.py
+          rm /tmp/pkgcheck/tests/test_speedup_compare.py
+          rm /tmp/pkgcheck/tests/test_lr_null.py
+          rm /tmp/pkgcheck/tests/test_nest20_start.py
+          rm /tmp/pkgcheck/tests/test_subspace_se.py
+          rm /tmp/pkgcheck/tests/test_se_pass_rescore.py
+          rm /tmp/pkgcheck/tests/test_numerics_audit_se.py
+          rm /tmp/pkgcheck/tests/test_lsst_box_selection.py
           rm -rf /tmp/pkgcheck/tests/__pycache__
           cd /tmp/pkgcheck
           /tmp/venv/bin/python -m pytest tests -q

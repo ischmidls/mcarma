@@ -131,7 +131,7 @@ def timescales(theta, d, p, q):
         ``ma_roots`` (d, q) complex and ``tau_ma`` (d, q), the same for the MA
         zeros (empty when ``q == 0``).
     """
-    from .parametrization import unpack_params_jones
+    from .parametrization import unpack_params_jones, ma_polynomial
     from .parameters import expand_jones_to_coeffs
 
     n_carma = d * p + d * q + d * (d + 1) // 2
@@ -142,14 +142,14 @@ def timescales(theta, d, p, q):
         r = np.roots(expand_jones_to_coeffs(ar[b], p)).astype(complex)
         ar_roots[b] = r[np.argsort(np.abs(r.real), kind="stable")]
         if q:
-            # expand_jones_to_coeffs returns [1, c_{q-1}, ..., c_0]; the MA
-            # polynomial is 1 + c_0 s + ... , so highest power first it is
-            # [c_{q-1}, ..., c_0, 1] (see build_state_space). Its zeros are
-            # the reciprocals of the roots of the monic polynomial c itself,
-            # which always has q finite roots. A fitted MA coefficient can
+            # The MA polynomial m(s) = 1 + m_1 s + ... + m_q s^q (ma_polynomial,
+            # as in build_state_space). Its zeros are the reciprocals of the
+            # roots of the reversed polynomial [1, m_1, ..., m_q], which
+            # always has q finite roots. A fitted MA coefficient can
             # underflow to 0 (the MA term vanished); the zero is then at
-            # infinity and its timescale is 0.
-            c = expand_jones_to_coeffs(ma[b], q)
+            # infinity and its timescale is 0. (Before 0.4.1 this used the
+            # monic product, which is right only for q <= 1.)
+            c = ma_polynomial(ma[b], q)[::-1]
             w = np.roots(c).astype(complex)
             with np.errstate(divide="ignore", invalid="ignore"):
                 z = np.where(w == 0, complex(-np.inf, 0.0), 1.0 / w)

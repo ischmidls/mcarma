@@ -1,5 +1,7 @@
 # mcarma
 
+![mcarma logo](img/logo.png){ width="120" align=right }
+
 The `mcarma` package fits multivariate continuous-time ARMA (MCARMA) models
 to light curves observed in several bands at irregular times. Each band has its own
 autoregressive and moving-average dynamics, and the bands are linked through
@@ -11,6 +13,15 @@ The data can have
 - irregular sampling and seasonal gaps,
 - a different measurement error on every point,
 - bands that are not observed at the same times.
+
+<figure markdown="span">
+  ![Reconstruction of a Stripe 82 quasar's g band](img/smoothing-reconstruction.png){ width="760" }
+  <figcaption>The g band of a Stripe 82 quasar in flux (black points, with
+  errors) and its reconstruction from an MCARMA(2, 0) fit to all five bands
+  (orange: posterior mean and 1 sd). In the seasonal gaps the mean moves back
+  toward the band's mean and the band widens. From
+  <a href="guide/smoothing/">Reconstructing a light curve</a>.</figcaption>
+</figure>
 
 ```python
 from mcarma import ObservationData, fit_orders, timescales
