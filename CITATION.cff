@@ -9,8 +9,8 @@ identifiers:
     value: "10.5281/zenodo.25300339"
     description: "Concept DOI: all versions, resolves to the latest"
   - type: doi
-    value: "10.5281/zenodo.25300340"
-    description: "Version 0.3.0, the version the ApJ paper cites"
+    value: "10.5281/zenodo.25816742"
+    description: "Version 0.4.1, the version the ApJ paper cites"
 license: Apache-2.0
 type: software
 authors:
